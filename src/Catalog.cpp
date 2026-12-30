@@ -1,15 +1,18 @@
 #include "Catalog.h"
 #include <QCryptographicHash>
+#include <QBuffer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QImageReader>
 #include <QNetworkAccessManager>
 #include <QNetworkDiskCache>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QUrl>
-#include <QJsonDocument>
+#include <QTimer>
 #include <QXmlStreamReader>
+#include <webp/decode.h>
 #include <algorithm>
 
 Catalog::Catalog(const QString& cacheDirectory, QObject* parent) : QObject(parent) {
@@ -18,6 +21,47 @@ Catalog::Catalog(const QString& cacheDirectory, QObject* parent) : QObject(paren
     disk->setCacheDirectory(cacheDirectory);
     disk->setMaximumCacheSize(32 * 1024 * 1024);
     manager->setCache(disk);
+}
+QImage Catalog::decodeImage(const QByteArray& data) {
+    if (data.isEmpty() || data.size() > 8 * 1024 * 1024) return {};
+    QImage image;
+    if (data.startsWith("RIFF") && data.mid(8, 4) == "WEBP") {
+        int width = 0, height = 0;
+        const auto* bytes = reinterpret_cast<const uint8_t*>(data.constData());
+        if (!WebPGetInfo(bytes, size_t(data.size()), &width, &height) ||
+            width <= 0 || height <= 0 || width > 4096 || height > 4096) return {};
+        image = QImage(width, height, QImage::Format_RGBA8888);
+        if (image.isNull() || !WebPDecodeRGBAInto(bytes, size_t(data.size()), image.bits(),
+                size_t(image.sizeInBytes()), image.bytesPerLine())) return {};
+    } else {
+        QBuffer buffer;
+        buffer.setData(data);
+        buffer.open(QIODevice::ReadOnly);
+        QImageReader reader(&buffer);
+        const QSize size = reader.size();
+        if (!size.isValid() || size.width() > 4096 || size.height() > 4096) return {};
+        reader.setAutoTransform(true);
+        image = reader.read();
+    }
+    return image.scaled(128, 128, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+}
+void Catalog::getImage(const QUrl& url, QObject* context, ImageReply callback) {
+    if (!context) return;
+    if (const auto* cached = imageCache.object(url)) {
+        const QImage image = *cached;
+        QTimer::singleShot(0, context, [callback, image] { callback(image); });
+        return;
+    }
+    if (url.scheme() != "https") return;
+    const bool pending = imageRequests.contains(url);
+    imageRequests[url].append({context, std::move(callback)});
+    if (pending) return;
+    get(url, this, [this, url](const QByteArray& data, int, const QString& error) {
+        const QImage image = error.isEmpty() ? decodeImage(data) : QImage();
+        if (!image.isNull()) imageCache.insert(url, new QImage(image), int(image.sizeInBytes()));
+        const auto listeners = imageRequests.take(url);
+        for (const auto& listener : listeners) if (listener.context) listener.callback(image);
+    }, true);
 }
 QNetworkReply* Catalog::send(const QUrl& url, const QByteArray* payload, QObject* context, Reply callback, bool cache) {
     QNetworkRequest request(url);
@@ -50,9 +94,9 @@ QUrl Catalog::searchUrl(const QString& term, const QString& type, const QString&
                         const QString& loader, const QString& sort, int offset) {
     QJsonArray facets;
     facets.append(QJsonArray{QString("project_type:") + type});
-    if (type == "mod" && !minecraft.isEmpty()) {
+    if ((type == "mod" || type == "resourcepack") && !minecraft.isEmpty()) {
         facets.append(QJsonArray{QString("versions:") + minecraft});
-        if (!loader.isEmpty() && loader.compare("Vanilla", Qt::CaseInsensitive) != 0)
+        if (type == "mod" && !loader.isEmpty() && loader.compare("Vanilla", Qt::CaseInsensitive) != 0)
             facets.append(QJsonArray{QString("categories:") + loader.toLower()});
     }
     QByteArray encoded("https://api.modrinth.com/v2/search?");

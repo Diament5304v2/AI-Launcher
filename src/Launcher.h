@@ -96,6 +96,8 @@ private:
     void showInstances();
     void showMods();
     void showBrowser();
+    void showResourcePacks();
+    void deleteResourcePack(const QString& path);
     void renderBrowserResults();
     void searchBrowser();
     void installBrowserProject(const QJsonObject& project);

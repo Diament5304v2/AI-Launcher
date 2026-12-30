@@ -279,6 +279,11 @@ LauncherWindow::LauncherWindow(QWidget* parent, const QString& dataRoot) : QMain
         resetModChecks();
         if (page == "mods" || page == "instances") rebuild();
         if (success && key == "packInstalled") navigate("instances");
+        if (success && key == "resourcePackInstalled") {
+            QMessageBox info(QMessageBox::Information, t("resourcePacks"), t("resourcePackReady"), QMessageBox::NoButton, this);
+            info.addButton(t("ok"), QMessageBox::AcceptRole);
+            info.exec();
+        }
     });
     connect(updater, &Updater::changed, this, [this] {
         refreshUpdaterWidgets();
@@ -614,6 +619,8 @@ void LauncherWindow::showMods() {
         controls->addWidget(progress);
     }
     body->addWidget(card);
+    showResourcePacks();
+    body->addWidget(label(t("installedMods"), "section"));
     const auto files = QDir(modsDirectory()).entryInfoList({"*.jar", "*.jar.disabled"}, QDir::Files, QDir::Name | QDir::IgnoreCase);
     if (files.isEmpty()) { body->addWidget(label(t("noMods"), "muted")); return; }
     for (const auto& file : files) {
@@ -647,6 +654,37 @@ void LauncherWindow::showMods() {
         layout->addLayout(buttons);
         body->addWidget(row);
     }
+}
+void LauncherWindow::showResourcePacks() {
+    if (modInstance.isEmpty()) return;
+    const QString folder = QDir(store.instancePath(modInstance)).filePath("resourcepacks");
+    const auto files = QDir(folder).entryInfoList({"*.zip"}, QDir::Files, QDir::Name | QDir::IgnoreCase);
+    body->addWidget(label(t("resourcePacks"), "section"));
+    if (files.isEmpty()) {
+        body->addWidget(label(t("noResourcePacks"), "muted"));
+        return;
+    }
+    for (const auto& file : files) {
+        auto* row = panel();
+        auto* layout = new QHBoxLayout(row);
+        layout->setContentsMargins(16, 13, 16, 13);
+        layout->addWidget(label(file.fileName(), "section"), 1);
+        auto* remove = new QPushButton(glyph("trash"), t("remove"));
+        const QString path = file.absoluteFilePath();
+        connect(remove, &QPushButton::clicked, this, [this, path] { deleteResourcePack(path); });
+        layout->addWidget(remove);
+        body->addWidget(row);
+    }
+}
+void LauncherWindow::deleteResourcePack(const QString& path) {
+    QMessageBox confirm(QMessageBox::Question, t("remove"), t("removeResourcePack").arg(QFileInfo(path).fileName()), QMessageBox::NoButton, this);
+    auto* yes = confirm.addButton(t("yes"), QMessageBox::AcceptRole);
+    auto* no = confirm.addButton(t("no"), QMessageBox::RejectRole);
+    confirm.setDefaultButton(no);
+    confirm.exec();
+    if (confirm.clickedButton() != yes) return;
+    if (!QFile::remove(path)) { notifyError(path); return; }
+    rebuild();
 }
 QString LauncherWindow::modsDirectory() const {
     if (modInstance.isEmpty()) return {};
@@ -1216,10 +1254,12 @@ void LauncherWindow::searchBrowser() {
     browserError.clear();
     const int generation = ++browserGeneration;
     QString minecraft, loader;
-    if (browserType == "mod" && browserCompatible) {
+    if ((browserType == "mod" || browserType == "resourcepack") && browserCompatible) {
         for (const auto& instance : store.instances()) {
             if (instance.id != modInstance) continue;
-            if (instance.loader != "Vanilla") { minecraft = instance.minecraft; loader = instance.loader; }
+            if (browserType == "resourcepack" || instance.loader != "Vanilla") {
+                minecraft = instance.minecraft; loader = instance.loader;
+            }
             break;
         }
     }
@@ -1247,19 +1287,21 @@ void LauncherWindow::showBrowser() {
     auto* types = new QComboBox;
     types->addItem(t("projectMods"), "mod");
     types->addItem(t("projectPacks"), "modpack");
+    types->addItem(t("resourcePacks"), "resourcepack");
     types->setCurrentIndex(types->findData(browserType));
     controls->addWidget(types);
     connect(types, &QComboBox::currentIndexChanged, this, [this, types](int index) {
         browserType = types->itemData(index).toString(); browserOffset = 0; rebuild(); searchBrowser();
     });
-    if (browserType == "mod") {
+    if (browserType == "mod" || browserType == "resourcepack") {
         auto* selection = new QComboBox;
         for (const auto& instance : store.instances()) {
             selection->addItem(instance.name + " · " + instance.minecraft + " · " + instance.loader, instance.id);
         }
-        selection->setPlaceholderText(t("modsNeedInstance"));
+        selection->setPlaceholderText(t("contentNeedsInstance"));
         selection->setCurrentIndex(selection->findData(modInstance));
         controls->addWidget(selection);
+        if (store.instances().isEmpty()) controls->addWidget(label(t("contentNeedsInstance"), "muted"));
         connect(selection, &QComboBox::currentIndexChanged, this, [this, selection](int index) {
             modInstance = selection->itemData(index).toString(); browserOffset = 0;
             resetModChecks(); searchBrowser();
@@ -1316,7 +1358,7 @@ void LauncherWindow::renderBrowserResults() {
     clear(clear, results);
     bool canInstall = false;
     for (const auto& instance : store.instances())
-        if (instance.id == modInstance && instance.loader != "Vanilla") canInstall = true;
+        if (instance.id == modInstance && (browserType == "resourcepack" || instance.loader != "Vanilla")) canInstall = true;
     if (content->busy()) {
         auto* bar = new QProgressBar;
         bar->setObjectName("contentProgress");
@@ -1333,7 +1375,7 @@ void LauncherWindow::renderBrowserResults() {
     }
     if (browserHits.isEmpty()) {
         results->addWidget(label(t("browserEmpty"), "muted"));
-        if (browserType == "mod" && browserCompatible) results->addWidget(label(t("browserEmptyFiltered"), "muted"));
+        if (browserType != "modpack" && browserCompatible) results->addWidget(label(t("browserEmptyFiltered"), "muted"));
     }
     for (const auto& value : browserHits) {
         const auto hit = value.toObject();
@@ -1348,10 +1390,9 @@ void LauncherWindow::renderBrowserResults() {
         top->addWidget(icon);
         const QUrl iconUrl(hit.value("icon_url").toString());
         if (iconUrl.scheme() == "https") {
-            catalog->get(iconUrl, icon, [icon](const QByteArray& bytes, int, const QString& error) {
-                QPixmap pix;
-                if (error.isEmpty() && pix.loadFromData(bytes)) icon->setPixmap(pix.scaled(48, 48, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-            }, true);
+            catalog->getImage(iconUrl, icon, [icon](const QImage& image) {
+                if (!image.isNull()) icon->setPixmap(QPixmap::fromImage(image).scaled(48, 48, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+            });
         }
         auto* details = new QVBoxLayout;
         details->addWidget(label(hit.value("title").toString(), "section"));
@@ -1383,6 +1424,11 @@ void LauncherWindow::installBrowserProject(const QJsonObject& project) {
     if (browserType == "modpack") {
         packSaved = false;
         content->installPack(id, project.value("title").toString());
+    } else if (browserType == "resourcepack") {
+        for (const auto& instance : store.instances()) if (instance.id == modInstance) {
+            content->installResourcePack(id, instance.minecraft, QDir(store.instancePath(instance.id)).filePath("resourcepacks"));
+            break;
+        }
     } else {
         for (const auto& instance : store.instances()) if (instance.id == modInstance) {
             content->installMod(id, instance.minecraft, instance.loader, modsDirectory());

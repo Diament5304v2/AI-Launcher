@@ -19,6 +19,8 @@ public:
     int total() const { return count; }
     void installMod(const QString& project, const QString& minecraft, const QString& loader, const QString& modsDirectory);
     void installPack(const QString& project, const QString& title);
+    void installResourcePack(const QString& project, const QString& minecraft, const QString& directory);
+    static QUrl versionUrl(const QString& project, const QString& minecraft, const QString& loader = {});
 signals:
     void progress(int completed, int total);
     void packReady(const QJsonObject& profile, const QString& directory);
@@ -28,7 +30,7 @@ private:
     struct Dependency { QString project, version; };
     Catalog* catalog;
     QString cache, game, loader, destination, packTitle;
-    bool active = false, pack = false, failed = false;
+    bool active = false, pack = false, resourcePack = false, failed = false;
     int running = 0, done = 0, count = 0;
     QQueue<Job> jobs;
     QQueue<Dependency> dependencies;
@@ -43,6 +45,7 @@ private:
     void acceptModVersion(const QJsonObject& version);
     void nextDependency();
     void resolvePack(const QString& project);
+    void resolveResourcePack(const QString& project);
     void readPack(const QByteArray& data);
     bool addJob(const QString& path, const QString& url, qint64 size, const QJsonObject& hashes);
     void startDownloads();

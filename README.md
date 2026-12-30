@@ -12,6 +12,8 @@ Minecraft release versions and Fabric, Forge and NeoForge loader versions can be
 
 The Mods page includes a Modrinth browser with search, sorting and pagination. Select a modded instance to install a compatible mod and its required dependencies. Modpacks are installed as new instances using the Modrinth pack index and client overrides. Downloads are checked against the hashes supplied by Modrinth. The browser skips standalone audio files in packs. Existing local JAR files can also be imported, enabled or disabled, and checked for compatible Modrinth updates. Updates can be applied individually or together.
 
+Choose **Resource packs** in the Modrinth browser to find and install a ZIP for the selected instance’s Minecraft version. Installed packs appear alongside installed mods. Enable a pack in Minecraft’s Resource Packs menu. Modrinth PNG, JPEG and WebP project icons are supported by the browser.
+
 The OptiFine action opens an official installer JAR selected from your computer using Java. Obtain the installer from [OptiFine](https://optifine.net/downloads). Accounts supports a local PNG skin and head preview for each offline username. For a 64×64 skin, choose **Install skin resource pack**, select an instance, and enable AI-Launcher-Skin in Minecraft’s Resource Packs menu. This requires a local modern Minecraft client with resource format 65 or newer. The pack replaces default skin textures locally, including those of other players using defaults. It does not change a Microsoft profile.
 
 Offline usernames can be saved and selected locally. Microsoft premium sign-in is unavailable. Removing an instance removes its entry from the list and keeps its data folder.
@@ -39,7 +41,7 @@ scripts/              Windows icon regeneration script
 .github/workflows/    Tagged and manual release builds
 ```
 
-Qt Widgets provides the UI, Qt JSON handles local data, and Qt Network handles metadata and downloads. Qt SVG renders the logo and navigation icons. The bundled miniz library reads modpack archives. CMake manages the build.
+Qt Widgets provides the UI, Qt JSON handles local data, and Qt Network handles metadata and downloads. Qt SVG renders the logo and navigation icons. The bundled miniz library reads modpack archives, and libwebp decodes WebP previews. The libwebp source archive is bundled for offline builds. CMake manages the build.
 
 Data is stored under the platform's Documents directory in `AI Launcher`. The app creates `instances/` and `cache/` on first launch. Settings and profiles are saved as `config.json` and `instances.json`.
 

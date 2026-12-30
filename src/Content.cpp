@@ -39,12 +39,19 @@ QString encodedArray(const QString& value) {
     return QString::fromUtf8(QJsonDocument(QJsonArray{value}).toJson(QJsonDocument::Compact));
 }
 }
+QUrl Content::versionUrl(const QString& project, const QString& game, const QString& loader) {
+    QByteArray url = "https://api.modrinth.com/v2/project/" + QUrl::toPercentEncoding(project) + "/version?";
+    url += "game_versions=" + QUrl::toPercentEncoding(encodedArray(game));
+    if (!loader.isEmpty()) url += "&loaders=" + QUrl::toPercentEncoding(encodedArray(loader));
+    url += "&include_changelog=false";
+    return QUrl::fromEncoded(url, QUrl::StrictMode);
+}
 Content::Content(Catalog* catalog, const QString& cache, QObject* parent) : QObject(parent), catalog(catalog), cache(cache) {}
 bool Content::begin(bool isPack) {
     if (active) return false;
     stage = std::make_unique<QTemporaryDir>(QDir(cache).filePath("content-XXXXXX"));
     if (!stage->isValid()) { stage.reset(); emit finished(false, "contentFailed"); return false; }
-    active = true; pack = isPack; failed = false; running = done = count = 0;
+    active = true; pack = isPack; resourcePack = false; failed = false; running = done = count = 0;
     jobs.clear(); dependencies.clear(); resolved.clear(); paths.clear(); packArchive.clear(); packProfile = {};
     emit progress(0, 0);
     return true;
@@ -64,12 +71,7 @@ void Content::installMod(const QString& project, const QString& minecraft, const
 void Content::resolveProject(const QString& project) {
     if (project.isEmpty() || resolved.contains("p:" + project)) { nextDependency(); return; }
     resolved.insert("p:" + project);
-    QUrl url("https://api.modrinth.com/v2/project/" + project + "/version");
-    QUrlQuery query;
-    query.addQueryItem("game_versions", encodedArray(game));
-    query.addQueryItem("loaders", encodedArray(loader));
-    query.addQueryItem("include_changelog", "false");
-    url.setQuery(query);
+    const QUrl url = versionUrl(project, game, loader);
     catalog->get(url, this, [this](const QByteArray& data, int, const QString& error) {
         if (!error.isEmpty()) { finish(false, "contentFailed"); return; }
         QJsonObject selected;
@@ -80,6 +82,32 @@ void Content::resolveProject(const QString& project) {
         }
         if (selected.isEmpty()) { finish(false, "contentNoVersion"); return; }
         acceptModVersion(selected);
+    });
+}
+void Content::installResourcePack(const QString& project, const QString& minecraft, const QString& directory) {
+    if (!begin(false)) return;
+    resourcePack = true; game = minecraft; destination = directory;
+    if (game.isEmpty()) { finish(false, "contentNoVersion"); return; }
+    resolveResourcePack(project);
+}
+void Content::resolveResourcePack(const QString& project) {
+    catalog->get(versionUrl(project, game), this, [this](const QByteArray& data, int, const QString& error) {
+        if (!error.isEmpty()) { finish(false, "contentFailed"); return; }
+        QJsonObject selected;
+        for (const auto& value : QJsonDocument::fromJson(data).array()) {
+            const auto version = value.toObject();
+            if (selected.isEmpty()) selected = version;
+            if (version.value("version_type").toString() == "release") { selected = version; break; }
+        }
+        const auto file = primaryFile(selected, ".zip");
+        const QString name = file.value("filename").toString();
+        if (file.isEmpty()) { finish(false, "contentNoVersion"); return; }
+        if (name.contains('/') || name.contains('\\') ||
+            !addJob("resourcepacks/" + name, file.value("url").toString(),
+                    file.value("size").toVariant().toLongLong(), file.value("hashes").toObject())) {
+            finish(false, "contentFailed"); return;
+        }
+        startDownloads();
     });
 }
 void Content::resolveVersion(const QString& version) {
@@ -258,9 +286,14 @@ void Content::completeFiles() {
     if (!QDir().mkpath(mods)) { finish(false, "contentFailed"); return; }
     for (const auto& path : paths) {
         const QString from = QDir(stage->path()).filePath(path);
-        const QString target = QDir(mods).filePath(QFileInfo(path).fileName());
-        if (QFileInfo::exists(target)) continue;
+        QString target = QDir(mods).filePath(QFileInfo(path).fileName());
+        if (QFileInfo::exists(target) && resourcePack) {
+            const QFileInfo original(target);
+            int suffix = 2;
+            while (QFileInfo::exists(target))
+                target = QDir(mods).filePath(original.completeBaseName() + QString(" (%1).").arg(suffix++) + original.suffix());
+        } else if (QFileInfo::exists(target)) continue;
         if (!QFile::copy(from, target)) { finish(false, "contentFailed"); return; }
     }
-    finish(true, "modInstalled");
+    finish(true, resourcePack ? "resourcePackInstalled" : "modInstalled");
 }

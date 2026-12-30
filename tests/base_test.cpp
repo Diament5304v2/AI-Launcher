@@ -1,5 +1,6 @@
 #include "Launcher.h"
 #include "Catalog.h"
+#include "Content.h"
 #include "Game.h"
 #include "Updater.h"
 #include <QApplication>
@@ -13,6 +14,7 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QImage>
+#include <QBuffer>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -92,10 +94,35 @@ bool liveCatalog(const QString& cache) {
             qWarning() << "Search failed" << url.toEncoded() << result;
             return false;
         }
+        if (term == "sodium") {
+            QUrl icon;
+            for (const auto& value : result.value("hits").toArray()) {
+                const QUrl candidate(value.toObject().value("icon_url").toString());
+                if (candidate.path().endsWith(".webp", Qt::CaseInsensitive)) { icon = candidate; break; }
+            }
+            if (icon.isEmpty()) return false;
+            QEventLoop loop;
+            QImage image;
+            catalog.getImage(icon, &loop, [&](const QImage& result) { image = result; loop.quit(); });
+            QTimer::singleShot(30000, &loop, &QEventLoop::quit);
+            loop.exec();
+            if (image.isNull()) { qWarning() << "Live WebP preview failed"; return false; }
+        }
     }
     const auto packs = QJsonDocument::fromJson(fetch(catalog,
         Catalog::searchUrl("fabulously optimized", "modpack", {}, {}, "downloads", 0))).object();
     if (packs.value("hits").toArray().isEmpty()) return false;
+    const auto resources = QJsonDocument::fromJson(fetch(catalog,
+        Catalog::searchUrl("faithful", "resourcepack", "1.21.1", {}, "downloads", 0))).object();
+    if (resources.value("hits").toArray().isEmpty()) return false;
+    const QString resourceId = resources.value("hits").toArray().first().toObject().value("project_id").toString();
+    const auto versionsForPack = QJsonDocument::fromJson(fetch(catalog, Content::versionUrl(resourceId, "1.21.1"))).array();
+    bool foundZip = false;
+    for (const auto& version : versionsForPack)
+        for (const auto& file : version.toObject().value("files").toArray())
+            if (file.toObject().value("filename").toString().endsWith(".zip", Qt::CaseInsensitive)) foundZip = true;
+    if (!foundZip) return false;
+    if (QJsonDocument::fromJson(fetch(catalog, Content::versionUrl("sodium", "1.21.1", "fabric"))).array().isEmpty()) return false;
     if (Catalog::minecraftVersions(fetch(catalog, QUrl("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"))).isEmpty()) return false;
     for (const QString& loader : {QString("Fabric"), QString("Forge"), QString("NeoForge")}) {
         const auto urls = Catalog::loaderUrls(loader, "1.21.1");
@@ -206,6 +233,21 @@ int main(int argc, char** argv) {
     const auto facets = QJsonDocument::fromJson(searchQuery.queryItemValue("facets", QUrl::FullyDecoded).toUtf8()).array();
     if (!check(facets.size() == 3 && facets.at(0).toArray().contains("project_type:mod") &&
                facets.at(2).toArray().contains("categories:fabric"), "Search filters failed")) return 1;
+    const QUrlQuery resourceQuery(Catalog::searchUrl("faithful", "resourcepack", "1.21.1", "Fabric", "downloads", 0));
+    const auto resourceFacets = QJsonDocument::fromJson(resourceQuery.queryItemValue("facets", QUrl::FullyDecoded).toUtf8()).array();
+    if (!check(resourceFacets.size() == 2 && resourceFacets.at(0).toArray().contains("project_type:resourcepack"),
+               "Resource pack filters failed")) return 1;
+    QFile webp(WEBP_TEST_IMAGE);
+    if (!check(webp.open(QIODevice::ReadOnly) && !Catalog::decodeImage(webp.readAll()).isNull(), "WebP preview decoding failed")) return 1;
+    QImage original(32, 16, QImage::Format_ARGB32);
+    original.fill(Qt::transparent);
+    QByteArray png;
+    QBuffer pngBuffer(&png);
+    pngBuffer.open(QIODevice::WriteOnly);
+    original.save(&pngBuffer, "PNG");
+    const QImage preview = Catalog::decodeImage(png);
+    if (!check(preview.size() == QSize(128, 64) && preview.hasAlphaChannel() &&
+               Catalog::decodeImage("invalid").isNull(), "Image preview handling failed")) return 1;
     if (!check(!en.isEmpty() && en.keys() == pl.keys(), "Translation keys differ or resources are missing")) return 1;
     for (auto it = en.begin(); it != en.end(); ++it)
         if (!check(!it.value().toString().isEmpty() && !pl.value(it.key()).toString().isEmpty(), "Empty translation")) return 1;
