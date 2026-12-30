@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=AI Launcher
+Comment=Minecraft instance launcher
+Exec="AI Launcher"
+Icon=ai-launcher
+Terminal=false
+Categories=Game;
