@@ -1,11 +1,17 @@
 cmake_minimum_required(VERSION 3.21)
-project(AILauncher VERSION 0.1.0 LANGUAGES CXX)
+project(AILauncher VERSION 0.1.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 add_compile_options($<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+if(APPLE AND NOT TARGET WrapOpenGL::WrapOpenGL)
+    # Older Qt kits can request the removed AGL framework on recent macOS SDKs.
+    find_package(OpenGL REQUIRED)
+    add_library(WrapOpenGL::WrapOpenGL INTERFACE IMPORTED)
+    target_link_libraries(WrapOpenGL::WrapOpenGL INTERFACE OpenGL::GL)
+endif()
 find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets Network Svg)
 
 qt_add_executable(AILauncher WIN32 MACOSX_BUNDLE
