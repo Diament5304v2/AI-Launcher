@@ -3,9 +3,13 @@
 #include "Content.h"
 #include "Game.h"
 #include "OptiFineInstaller.h"
+#include "Theme.h"
 #include "Updater.h"
 #include <QApplication>
 #include <QComboBox>
+#include <QCryptographicHash>
+#include <QJsonObject>
+#include <QSysInfo>
 #include <QDir>
 #include <QDateTime>
 #include <QEventLoop>
@@ -268,8 +272,43 @@ bool privateUpdateTest(const QString& cache, const QString& gh) {
 }
 }
 
+bool javaSelectionTest() {
+    const QVector<JavaRuntime> installed{{"/j25", 25}, {"/j8", 8}, {"/j21", 21}};
+    return Game::selectJava(installed, 21) == "/j21" && Game::selectJava(installed, 8) == "/j8" &&
+        Game::selectJava(installed, 17) == "/j21" && Game::selectJava(installed, 25) == "/j25" &&
+        Game::selectJava(installed, 26).isEmpty() && Game::selectJava({}, 8).isEmpty();
+}
+bool archRuleTest(const QString& root) {
+    const QString source = root + "/source", instance = root + "/instance", natives = root + "/natives";
+    if (!QDir().mkpath(natives) ||
+        !writeFile(source + "/versions/test/test.json",
+            R"({"id":"test","mainClass":"example.Main","arguments":{"jvm":[{"rules":[{"action":"allow","os":{"arch":"x86"}}],"value":"-Donly32bit"}],"game":[]}})") ||
+        !writeFile(source + "/versions/test/test.jar", "fixture") || !writeFile(root + "/java", "fixture")) return false;
+    Instance profile;
+    profile.minecraft = "test"; profile.loader = "Vanilla"; profile.javaPath = root + "/java";
+    const auto plan = Game::prepare(profile, source, instance, "PlayerOne", natives, false);
+    const bool is32Bit = QSysInfo::currentCpuArchitecture() == "i386";
+    return plan.error.isEmpty() && plan.arguments.contains("-Donly32bit") == is32Bit;
+}
+bool updaterAssetTest() {
+    const QJsonArray assets{QJsonObject{{"name", "AI-Launcher-Setup.exe"}}, QJsonObject{{"name", "AI-Launcher-macOS.dmg"}},
+        QJsonObject{{"name", "ai-launcher-0.4.0-Linux.deb"}}, QJsonObject{{"name", "AI-Launcher-x86_64.AppImage"}}};
+#ifdef Q_OS_WIN
+    const bool names = Updater::installerName(assets, false) == "AI-Launcher-Setup.exe";
+#elif defined(Q_OS_MACOS)
+    const bool names = Updater::installerName(assets, false) == "AI-Launcher-macOS.dmg";
+#else
+    const bool names = Updater::installerName(assets, false) == "ai-launcher-0.4.0-Linux.deb" &&
+        Updater::installerName(assets, true) == "AI-Launcher-x86_64.AppImage";
+#endif
+    const QByteArray digest = QCryptographicHash::hash("abc", QCryptographicHash::Sha256);
+    const QString expected = "sha256:" + QString::fromLatin1(digest.toHex());
+    return names && Updater::digestMatches(expected, digest) && Updater::digestMatches({}, digest) &&
+        !Updater::digestMatches(expected, QByteArray(32, '\0'));
+}
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
+    Theme::apply(app);
 #ifdef Q_OS_WIN
     // The offscreen platform may not discover Windows fonts automatically.
     const QString font = qEnvironmentVariable("WINDIR") + "/Fonts/segoeui.ttf";
@@ -320,6 +359,9 @@ int main(int argc, char** argv) {
     QTemporaryDir temp(QDir::current().filePath("launcher-test-XXXXXX"));
     if (!check(temp.isValid(), "Cannot create test directory")) return 1;
     if (!check(gamePlanTest(temp.filePath("game")), "Local game launch plan failed")) return 1;
+    if (!check(javaSelectionTest(), "Java runtime selection failed")) return 1;
+    if (!check(archRuleTest(temp.filePath("arch")), "Architecture rule matching failed")) return 1;
+    if (!check(updaterAssetTest(), "Update asset selection failed")) return 1;
     if (!check(optifinePlanTest(temp.filePath("optifine")), "OptiFine launch plan failed")) return 1;
     if (!check(OptiFineInstaller::installerFilename("1.21.4", "HD_U_J4_pre2") == "preview_OptiFine_1.21.4_HD_U_J4_pre2.jar" &&
                OptiFineInstaller::installerFilename("../bad", "edition").isEmpty(), "OptiFine filename failed")) return 1;
@@ -351,6 +393,21 @@ int main(int argc, char** argv) {
         }
         auto* language = window.findChild<QComboBox*>();
         if (!check(language != nullptr, "Settings language selector missing")) return 1;
+        // Screenshots of every page let reviewers compare the three operating systems.
+        const QString previewDirectory = qEnvironmentVariable("LAUNCHER_TEST_PREVIEW_DIR");
+        if (!previewDirectory.isEmpty()) {
+            QDir().mkpath(previewDirectory);
+            for (const QString& name : {"Instances", "Mods · Modrinth", "Accounts", "Console / Logs", "Settings"}) {
+                for (auto* button : window.findChildren<QPushButton*>())
+                    if (button->text() == name) { button->click(); break; }
+                app.processEvents();
+                const QString file = QString(name).section(' ', 0, 0).toLower() + ".png";
+                if (!check(window.grab().save(previewDirectory + "/" + file), "Cannot save page preview")) return 1;
+                QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            }
+            language = window.findChild<QComboBox*>();
+            if (!check(language != nullptr, "Settings language selector missing")) return 1;
+        }
         language->setCurrentIndex(language->findData("pl"));
         app.processEvents();
         if (!check(hasButton(window, "Instancje"), "Language did not update live")) return 1;

@@ -2,20 +2,45 @@ name: Release
 
 on:
   push:
+    branches:
+      - main
+      - 'release/**'
     tags:
       - 'v*.*.*'
+  pull_request:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Existing version tag to build and publish
-        required: true
+        description: Existing version tag to build and publish (leave empty to only build and test)
+        required: false
         type: string
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  QT_VERSION: '6.8.3'
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+      - name: Check that the tag matches the project version
+        if: ${{ inputs.release_tag != '' || github.ref_type == 'tag' }}
+        env:
+          TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          version=$(sed -n 's/^project(AILauncher VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          if [ "$TAG" != "v$version" ]; then
+            echo "Tag $TAG does not match project version $version"
+            exit 1
+          fi
+
   windows:
+    needs: version
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,20 +48,30 @@ jobs:
           ref: ${{ inputs.release_tag || github.ref }}
       - uses: jurplel/install-qt-action@v4
         with:
-          version: '6.8.3'
+          version: ${{ env.QT_VERSION }}
           arch: win64_msvc2022_64
-      - name: Build
+      - name: Build and test
+        shell: pwsh
+        env:
+          LAUNCHER_TEST_PREVIEW_DIR: ${{ github.workspace }}/screenshots
         run: |
           cmake -S . -B build -A x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build --config Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --test-dir build -C Release --output-on-failure
-      - name: Deploy Qt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Deploy Qt and test the package
         shell: pwsh
         run: |
           cmake --install build --config Release --prefix dist/windows
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$env:QT_ROOT_DIR/bin/windeployqt.exe" --release --no-translations 'dist/windows/AI Launcher.exe'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notlike "*Qt*" }) -join ';'
+          $env:QT_PLUGIN_PATH = ''
+          $smoke = Start-Process -FilePath 'dist/windows/AI Launcher.exe' -ArgumentList '--smoke-test' -Wait -PassThru
+          if ($smoke.ExitCode -ne 0) { exit $smoke.ExitCode }
           Compress-Archive -Path 'dist/windows/*' -DestinationPath 'dist/AI-Launcher-Windows.zip'
       - name: Build Windows installer
         shell: pwsh
@@ -47,12 +82,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
-          name: windows
+          name: package-windows
           path: |
             dist/AI-Launcher-Windows.zip
             dist/AI-Launcher-Setup.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-windows
+          path: screenshots
 
   macos:
+    needs: version
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -60,22 +100,30 @@ jobs:
           ref: ${{ inputs.release_tag || github.ref }}
       - uses: jurplel/install-qt-action@v4
         with:
-          version: '6.8.3'
-      - name: Build and package
+          version: ${{ env.QT_VERSION }}
+      - name: Build, test and package
+        env:
+          LAUNCHER_TEST_PREVIEW_DIR: ${{ github.workspace }}/screenshots
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --parallel
           ctest --test-dir build --output-on-failure
           "$QT_ROOT_DIR/bin/macdeployqt" "build/AI Launcher.app" -dmg
+          "build/AI Launcher.app/Contents/MacOS/AI Launcher" --smoke-test
           mkdir -p dist
           cp "build/AI Launcher.dmg" dist/AI-Launcher-macOS.dmg
       - uses: actions/upload-artifact@v4
         with:
-          name: macos
+          name: package-macos
           path: dist/AI-Launcher-macOS.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-macos
+          path: screenshots
 
-  linux:
-    runs-on: ubuntu-latest
+  deb:
+    needs: version
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -83,8 +131,10 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake g++ qt6-base-dev qt6-svg-dev dpkg-dev
-      - name: Build and package
+          sudo apt-get install -y cmake g++ qt6-base-dev qt6-svg-dev qt6-qpa-plugins qt6-svg-plugins dpkg-dev
+      - name: Build, test and package
+        env:
+          LAUNCHER_TEST_PREVIEW_DIR: ${{ github.workspace }}/screenshots
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --parallel
@@ -92,17 +142,79 @@ jobs:
           cpack --config build/CPackConfig.cmake -G DEB -B dist
       - uses: actions/upload-artifact@v4
         with:
-          name: linux
+          name: package-deb
           path: dist/*.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-linux
+          path: screenshots
 
-  publish:
-    needs: [windows, macos, linux]
-    runs-on: ubuntu-latest
+  appimage:
+    needs: version
+    # The oldest supported Ubuntu, so the binary also runs on newer releases.
+    runs-on: ubuntu-22.04
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ file libgl1-mesa-dev libegl1 libfontconfig1 libdbus-1-3 \
+            libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
+      - name: Build AppImage
+        run: ./scripts/build-appimage.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-appimage
+          path: dist/AI-Launcher-x86_64.AppImage
+
+  test-linux:
+    needs: [deb, appimage]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { kind: appimage, image: 'ubuntu:22.04' }
+          - { kind: appimage, image: 'ubuntu:24.04' }
+          - { kind: appimage, image: 'ubuntu:26.04' }
+          - { kind: deb, image: 'ubuntu:24.04' }
+          - { kind: deb, image: 'ubuntu:26.04' }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
       - uses: actions/download-artifact@v4
         with:
+          name: package-${{ matrix.kind }}
+          path: dist
+      - name: Test on a clean ${{ matrix.image }}
+        run: >
+          docker run --rm -v "$PWD/dist:/dist" -v "$PWD/scripts:/scripts:ro"
+          ${{ matrix.image }} bash /scripts/test-linux-package.sh ${{ matrix.kind }} /dist
+
+  publish:
+    if: ${{ inputs.release_tag != '' || github.ref_type == 'tag' }}
+    needs: [windows, macos, test-linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
           path: release
           merge-multiple: true
+      - name: Write checksums
+        run: cd release && sha256sum * > SHA256SUMS.txt
       - name: Create or reuse draft release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -114,7 +226,9 @@ jobs:
               exit 1
             fi
           else
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "AI Launcher $TAG" --generate-notes
+            notes=(--generate-notes)
+            if [ -f "docs/release-notes/$TAG.md" ]; then notes=(--notes-file "docs/release-notes/$TAG.md"); fi
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "AI Launcher $TAG" "${notes[@]}"
           fi
       - name: Upload packages and publish
         env:

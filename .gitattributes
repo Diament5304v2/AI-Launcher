@@ -2,3 +2,5 @@
 *.ico binary
 *.icns binary
 *.png binary
+*.otf binary
+*.sh text eol=lf

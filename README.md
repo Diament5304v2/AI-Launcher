@@ -22,7 +22,7 @@ Offline usernames can be saved and selected locally. Microsoft premium sign-in i
 
 ## Playing
 
-Install the desired Minecraft version in an existing Minecraft installation. In Settings, select its folder containing `versions`, `libraries`, and `assets`. Create an offline account, choose an instance matching the installed version, then click **Play**. Fabric, Forge and NeoForge must already be installed in the source folder. OptiFine is installed from the instance form. A Modrinth pack creates an instance with the version and loader from its manifest. The instance keeps its own mods and saves. Java is located from the instance setting, the local Minecraft runtime, or PATH. Set the Java executable in the instance if needed.
+Install the desired Minecraft version in an existing Minecraft installation. In Settings, select its folder containing `versions`, `libraries`, and `assets`. Create an offline account, choose an instance matching the installed version, then click **Play**. Fabric, Forge and NeoForge must already be installed in the source folder. OptiFine is installed from the instance form. A Modrinth pack creates an instance with the version and loader from its manifest. The instance keeps its own mods and saves. Java is located from the instance setting, the local Minecraft runtime, the Java bundled in the AppImage, `JAVA_HOME`, the system Java folders, or PATH. Set the Java executable in the instance if needed.
 
 Play uses existing local game files. The launcher does not download Minecraft. Offline accounts do not provide access to servers requiring Microsoft authentication.
 
@@ -30,16 +30,17 @@ Play uses existing local game files. The launcher does not download Minecraft. O
 
 The launcher checks the latest GitHub release on startup. When a newer version is available, open Settings and choose **Download and open installer**. The Windows launcher exits after opening the installer.
 
-Public releases can be checked without GitHub CLI. An optional signed-in GitHub CLI can be configured in Settings for private repositories.
+On Linux the AppImage updates itself and DEB users are shown the install command. Public releases can be checked without GitHub CLI. An optional signed-in GitHub CLI can be configured in Settings for private repositories.
 
 ## Architecture
 
 ```text
 src/                  Application entry point, UI, local storage, translations
 translations/         English and Polish JSON dictionaries
-resources/            Embedded SVG logo, PNG, ICO, ICNS and Qt resources
+docs/release-notes/   Text published with each release
+resources/            Embedded logo, Inter font, icons and Qt resources
 packaging/            Windows version resources and Linux desktop entry
-scripts/              Windows icon regeneration script
+scripts/              Icon, installer and Linux packaging scripts
 .github/workflows/    Tagged and manual release builds
 ```
 
@@ -79,19 +80,21 @@ open "build/AI Launcher.app"
 
 ```bash
 sudo apt-get update
-sudo apt-get install cmake g++ qt6-base-dev qt6-svg-dev dpkg-dev
+sudo apt-get install cmake g++ qt6-base-dev qt6-svg-dev qt6-qpa-plugins qt6-svg-plugins dpkg-dev
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
-./build/"AI Launcher"
+./build/ai-launcher
 ```
+
+To build the self-contained AppImage, put a Qt kit's `qmake` on `PATH` and run `scripts/build-appimage.sh`. It downloads the packaging tools and Java runtimes, so it needs network access. Set `JAVA_VERSIONS="21 25"` for a smaller file.
 
 ## Releases
 
-Download the Windows installer (`AI-Launcher-Setup.exe`), portable ZIP, macOS DMG, or Ubuntu DEB from [GitHub Releases](https://github.com/Diament5304v2/AI-Launcher/releases). Extract the Windows ZIP before running the executable.
+Download the Windows installer (`AI-Launcher-Setup.exe`), portable ZIP, macOS DMG, Linux AppImage, or Ubuntu DEB from [GitHub Releases](https://github.com/Diament5304v2/AI-Launcher/releases). Extract the Windows ZIP before running the executable.
 
 The Windows installer uses a Polish or English wizard with a default installation location. It installs for the current user, offers to launch the app on completion, and provides an uninstaller. It leaves the Documents data folder intact. To build it locally, deploy the application and Qt runtime to `dist/windows`, then run `scripts/make-installer.ps1 -Compiler "C:/Program Files (x86)/NSIS/makensis.exe"` with NSIS installed.
 
-The release workflow builds on tags matching `v*.*.*`. It can also be started manually with an existing version tag. The Windows archive includes the Qt runtime, macOS uses a deployed app bundle, and Ubuntu packages the application as a DEB.
+The release workflow builds on tags matching `v*.*.*`. It can also be started manually with an existing version tag. Branch pushes and pull requests build and test without publishing. The Windows archive includes the Qt runtime, macOS uses a deployed app bundle, and Linux ships an AppImage (Ubuntu 22.04+, Qt and Java included) and a DEB (Ubuntu 24.04+, dependencies installed by apt). Both Linux packages are tested in clean Ubuntu containers.
 
 ## Implementation phases
 

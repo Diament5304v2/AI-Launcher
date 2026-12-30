@@ -2,7 +2,10 @@
 Type=Application
 Name=AI Launcher
 Comment=Minecraft instance launcher
-Exec="AI Launcher"
+Exec=ai-launcher
 Icon=ai-launcher
 Terminal=false
 Categories=Game;
+Comment[pl]=Launcher instancji Minecraft
+Keywords=minecraft;mods;modrinth;
+StartupWMClass=ai-launcher

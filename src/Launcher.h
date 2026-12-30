@@ -76,6 +76,7 @@ private:
     bool gamePreparing = false;
     Translator trn;
     QString page = "instances";
+    QString builtPage;
     QVector<QPair<QString, QString>> logs;
     QVBoxLayout* body = nullptr;
     QString modInstance, downloading;
@@ -97,7 +98,7 @@ private:
     void showMods();
     void showBrowser();
     void showResourcePacks();
-    void deleteResourcePack(const QString& path);
+    void deleteResourcePack(QString path);
     void renderBrowserResults();
     void searchBrowser();
     void installBrowserProject(const QJsonObject& project);
@@ -108,19 +109,21 @@ private:
     void showLogs();
     void showSettings();
     void refreshUpdaterWidgets();
-    void playGame(const Instance& instance);
+    void playGame(Instance instance);
     void finishGame(QProcess* process);
     void resetModChecks();
     void importMods();
     void toggleMod(const QString& path);
-    void deleteMod(const QString& path);
+    void deleteMod(QString path);
     void checkMods();
     void updateMod(const QString& path);
     void startNextUpdate();
     QString modsDirectory() const;
     void editInstance(const Instance* existing = nullptr);
-    void removeInstance(const Instance& instance);
+    void removeInstance(Instance instance);
     void notifyError(const QString& detail);
+    void installDownloadedUpdate(const QString& path);
+    bool confirm(const QString& title, const QString& question);
     void addLog(const QString& key, const QString& value = {});
     QString t(const QString& key) const { return trn.get(key); }
     void heading(const QString& title, const QString& subtitle);

@@ -179,5 +179,8 @@
   "optifineVersionInvalid": "Select a valid OptiFine edition for this Minecraft version.",
   "optifineBaseMissing": "Install the matching vanilla Minecraft version in the Minecraft folder selected in Settings first.",
   "optifineDownloadFailed": "Could not download OptiFine from its official mirror. Check your connection or try another edition.",
-  "optifineInstallFailed": "OptiFine could not be installed. Check the Java path and available disk space."
+  "optifineInstallFailed": "OptiFine could not be installed. Check the Java path and available disk space.",
+  "copyLogs": "Copy all",
+  "settingsSaved": "Settings saved.",
+  "updateDebReady": "The update was downloaded. Close the launcher and run this in a terminal:\n\n%1"
 }

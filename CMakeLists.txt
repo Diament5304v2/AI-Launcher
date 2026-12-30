@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(AILauncher VERSION 0.3.4 LANGUAGES C CXX)
+project(AILauncher VERSION 0.4.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -48,7 +48,7 @@ target_compile_definitions(launcher_miniz PRIVATE _CRT_SECURE_NO_WARNINGS)
 
 set(LAUNCHER_SOURCES src/Launcher.h src/Launcher.cpp src/Catalog.h src/Catalog.cpp
     src/OptiFineInstaller.h src/OptiFineInstaller.cpp
-    src/Game.h src/Game.cpp src/Updater.h src/Updater.cpp src/Content.h src/Content.cpp resources/launcher.qrc)
+    src/Theme.h src/Theme.cpp src/Game.h src/Game.cpp src/Updater.h src/Updater.cpp src/Content.h src/Content.cpp resources/launcher.qrc)
 
 qt_add_executable(AILauncher WIN32 MACOSX_BUNDLE
     src/main.cpp ${LAUNCHER_SOURCES})
@@ -60,6 +60,10 @@ set_target_properties(AILauncher PROPERTIES
     MACOSX_BUNDLE_GUI_IDENTIFIER "org.ailauncher.desktop"
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
     MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}")
+if(UNIX AND NOT APPLE)
+    # A binary name without spaces matches the desktop entry and is easy to run from a terminal.
+    set_target_properties(AILauncher PROPERTIES OUTPUT_NAME "ai-launcher")
+endif()
 if(WIN32)
     enable_language(RC)
     configure_file(packaging/windows/app.rc.in ${CMAKE_CURRENT_BINARY_DIR}/app.rc @ONLY)
@@ -67,8 +71,8 @@ if(WIN32)
 elseif(APPLE)
     target_sources(AILauncher PRIVATE resources/ai-launcher.icns)
     set_source_files_properties(resources/ai-launcher.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-    target_sources(AILauncher PRIVATE third_party/libwebp/COPYING third_party/libwebp/PATENTS third_party/miniz/LICENSE)
-    set_source_files_properties(third_party/libwebp/COPYING third_party/libwebp/PATENTS third_party/miniz/LICENSE
+    target_sources(AILauncher PRIVATE third_party/libwebp/COPYING third_party/libwebp/PATENTS third_party/miniz/LICENSE resources/fonts/LICENSE-Inter.txt)
+    set_source_files_properties(third_party/libwebp/COPYING third_party/libwebp/PATENTS third_party/miniz/LICENSE resources/fonts/LICENSE-Inter.txt
         PROPERTIES MACOSX_PACKAGE_LOCATION Resources/licenses)
     set_target_properties(AILauncher PROPERTIES MACOSX_BUNDLE_ICON_FILE ai-launcher.icns)
 endif()
@@ -82,9 +86,11 @@ install(TARGETS AILauncher BUNDLE DESTINATION . RUNTIME DESTINATION ${CMAKE_INST
 if(WIN32)
     install(FILES third_party/libwebp/COPYING third_party/libwebp/PATENTS DESTINATION licenses/libwebp)
     install(FILES third_party/miniz/LICENSE DESTINATION licenses/miniz)
+    install(FILES resources/fonts/LICENSE-Inter.txt DESTINATION licenses/inter)
 elseif(UNIX AND NOT APPLE)
     install(FILES third_party/libwebp/COPYING third_party/libwebp/PATENTS DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/ai-launcher/libwebp)
     install(FILES third_party/miniz/LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/ai-launcher/miniz)
+    install(FILES resources/fonts/LICENSE-Inter.txt DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/ai-launcher/inter)
 endif()
 include(CTest)
 if(BUILD_TESTING)
@@ -94,7 +100,8 @@ if(BUILD_TESTING)
     target_compile_definitions(launcher_base_test PRIVATE WEBP_TEST_IMAGE="${WEBP_SOURCE}/examples/test.webp")
     target_compile_definitions(launcher_base_test PRIVATE APP_VERSION="${PROJECT_VERSION}")
     add_test(NAME launcher_base COMMAND launcher_base_test)
-    set_tests_properties(launcher_base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    add_test(NAME launcher_smoke COMMAND AILauncher --smoke-test)
+    set_tests_properties(launcher_base launcher_smoke PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
 endif()
 if(UNIX AND NOT APPLE)
     install(FILES resources/logo.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps RENAME ai-launcher.png)
@@ -102,10 +109,15 @@ if(UNIX AND NOT APPLE)
     set(CPACK_GENERATOR "DEB")
     set(CPACK_PACKAGE_NAME "ai-launcher")
     set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
-    set(CPACK_PACKAGE_CONTACT "AI Launcher maintainers")
+    set(CPACK_PACKAGE_CONTACT "AI Launcher maintainers <Diament5304v2@users.noreply.github.com>")
     set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "AI Launcher for Minecraft")
     set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
-    set(CPACK_DEBIAN_PACKAGE_DEPENDS "qt6-qpa-plugins")
+    # Plugins are loaded at run time, so shlibdeps cannot detect them. Java 25 runs Minecraft 26.x.
+    set(CPACK_DEBIAN_PACKAGE_DEPENDS "qt6-qpa-plugins, qt6-svg-plugins, ca-certificates, openjdk-25-jre")
+    set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "openjdk-21-jre, qt6-wayland")
+    set(CPACK_DEBIAN_PACKAGE_SUGGESTS "openjdk-17-jre, openjdk-8-jre")
+    set(CPACK_DEBIAN_PACKAGE_SECTION "games")
+    set(CPACK_DEBIAN_PACKAGE_CONTROL_STRICT_PERMISSION ON)
     set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
     include(CPack)
 endif()

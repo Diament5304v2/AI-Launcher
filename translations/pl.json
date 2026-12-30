@@ -179,5 +179,8 @@
   "optifineVersionInvalid": "Wybierz poprawną wersję OptiFine dla tej wersji Minecrafta.",
   "optifineBaseMissing": "Najpierw zainstaluj odpowiednią wersję Vanilla w folderze Minecrafta wybranym w Ustawieniach.",
   "optifineDownloadFailed": "Nie udało się pobrać OptiFine z oficjalnego lustra. Sprawdź połączenie lub wybierz inną wersję.",
-  "optifineInstallFailed": "Nie udało się zainstalować OptiFine. Sprawdź ścieżkę Java i wolne miejsce."
+  "optifineInstallFailed": "Nie udało się zainstalować OptiFine. Sprawdź ścieżkę Java i wolne miejsce.",
+  "copyLogs": "Kopiuj wszystko",
+  "settingsSaved": "Zapisano ustawienia.",
+  "updateDebReady": "Pobrano aktualizację. Zamknij launcher i uruchom w terminalu:\n\n%1"
 }

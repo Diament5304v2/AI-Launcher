@@ -166,7 +166,8 @@ void Content::resolvePack(const QString& project) {
         }
         const auto file = primaryFile(selected, ".mrpack");
         const QUrl url(file.value("url").toString());
-        if (!error.isEmpty() || !url.isValid() || url.scheme() != "https") { finish(false, "contentNoVersion"); return; }
+        if (!error.isEmpty()) { finish(false, "contentFailed"); return; }
+        if (!url.isValid() || url.scheme() != "https") { finish(false, "contentNoVersion"); return; }
         const auto hashes = file.value("hashes").toObject();
         catalog->get(url, this, [this, hashes](const QByteArray& archive, int, const QString& error) {
             const auto sha512 = QByteArray::fromHex(hashes.value("sha512").toString().toLatin1());

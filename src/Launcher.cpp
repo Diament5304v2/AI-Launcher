@@ -29,6 +29,12 @@
 #include <QLocale>
 #include <QImage>
 #include <QPixmap>
+#include <QClipboard>
+#include <QFontDatabase>
+#include <QPlainTextEdit>
+#include <QProcessEnvironment>
+#include <QScrollBar>
+#include <cstdio>
 #include <QMap>
 #include <QMessageBox>
 #include <QPainter>
@@ -78,9 +84,20 @@ bool writeObject(const QString& path, const QJsonObject& object, QString& error)
 }
 QLabel* label(const QString& value, const char* role = nullptr) {
     auto* l = new QLabel(value);
+    l->setTextFormat(Qt::PlainText);
     l->setWordWrap(true);
     if (role) l->setProperty("role", role);
     return l;
+}
+// Lets long file names and paths shrink instead of pushing content off screen.
+QLabel* shrinkable(QLabel* l) {
+    l->setMinimumWidth(1);
+    return l;
+}
+QString logLine(const Translator& translator, const QPair<QString, QString>& entry) {
+    QString message = translator.get(entry.first);
+    if (!entry.second.isEmpty()) message += "  ·  " + entry.second;
+    return message;
 }
 QIcon glyph(const QString& name, const QColor& color = QColor("#aab0c6")) {
     static const QMap<QString, QString> paths = {
@@ -172,7 +189,7 @@ LauncherStore::LauncherStore(const QString& dataRoot) {
         item.loader = obj.value("loader").toString("Vanilla");
         item.loaderVersion = obj.value("loaderVersion").toString();
         item.javaPath = obj.value("javaPath").toString();
-        item.ramMb = obj.value("ramMb").toInt(2048);
+        item.ramMb = qBound(512, obj.value("ramMb").toInt(2048), 65536);
         profiles.append(item);
     }
 }
@@ -296,14 +313,7 @@ LauncherWindow::LauncherWindow(QWidget* parent, const QString& dataRoot) : QMain
             if (percent >= 0) progress->setValue(percent);
         }
     });
-    connect(updater, &Updater::installerReady, this, [this](const QString& path) {
-#ifdef Q_OS_WIN
-        if (!QProcess::startDetached(path, {})) { notifyError(t("updateOpenFailed")); return; }
-#else
-        if (!QDesktopServices::openUrl(QUrl::fromLocalFile(path))) { notifyError(t("updateOpenFailed")); return; }
-#endif
-        QApplication::quit();
-    });
+    connect(updater, &Updater::installerReady, this, [this](const QString& path) { installDownloadedUpdate(path); });
     setWindowTitle("AI Launcher");
     resize(1120, 740);
     setMinimumSize(780, 540);
@@ -315,43 +325,19 @@ LauncherWindow::LauncherWindow(QWidget* parent, const QString& dataRoot) : QMain
 }
 
 void LauncherWindow::rebuild() {
-    setStyleSheet(R"CSS(
-        QWidget { background: #101320; color: #e7e9f4; font-family: "Segoe UI", "Noto Sans", "Arial"; font-size: 14px; }
-        QFrame#sidebar { background: #151929; border: none; border-right: 1px solid #292e43; }
-        QFrame#sidebar QWidget { background: transparent; }
-        QLabel[role="brand"] { font-size: 21px; font-weight: 700; color: #f5f3ff; }
-        QLabel[role="muted"] { color: #a0a8c0; font-size: 13px; }
-        QLabel[role="title"] { font-size: 30px; font-weight: 700; color: #f3f2ff; }
-        QLabel[role="section"] { font-size: 19px; font-weight: 600; color: #f1efff; }
-        QLabel[role="eyebrow"] { color: #a99bff; font-size: 11px; font-weight: 700; letter-spacing: 1px; }
-        QFrame#panel { background: #1a1e30; border: 1px solid #30364e; border-radius: 16px; }
-        QFrame#panel QWidget { background: transparent; }
-        QFrame#panel QPushButton { background: #292e45; }
-        QPushButton { border: 1px solid #363d56; border-radius: 9px; background: #242a40; padding: 9px 15px; font-weight: 600; }
-        QPushButton:hover { background: #333a54; border-color: #555f80; }
-        QPushButton:pressed { background: #20253a; }
-        QPushButton:disabled { color: #737b94; background: #202538; border-color: #2b3146; }
-        QPushButton#primary, QFrame#panel QPushButton#primary { background: #7662e8; color: white; border: 1px solid #8e7bf9; }
-        QPushButton#primary:hover, QFrame#panel QPushButton#primary:hover { background: #8876f3; }
-        QPushButton#primary:pressed { background: #604bc9; }
-        QPushButton#nav { border: 1px solid transparent; background: transparent; text-align: left; padding: 11px 12px; color: #b6bed4; font-weight: 500; }
-        QPushButton#nav:hover { background: #242a40; color: #f3f0ff; }
-        QPushButton#nav:checked { background: #30294f; border-color: #514484; color: #e4ddff; font-weight: 600; }
-        QLineEdit, QComboBox, QSpinBox { background: #202539; border: 1px solid #38415b; border-radius: 8px; padding: 8px; selection-background-color: #6955d9; }
-        QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border-color: #a99bff; }
-        QComboBox QAbstractItemView { background: #22273c; selection-background-color: #514484; }
-        QScrollArea { border: none; }
-        QScrollBar:vertical { background: #151929; width: 10px; margin: 0; }
-        QScrollBar::handle:vertical { background: #414963; border-radius: 5px; min-height: 30px; }
-        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
-    )CSS");
+    int scrollPosition = 0;
+    if (builtPage == page && centralWidget()) {
+        if (auto* old = centralWidget()->findChild<QScrollArea*>("pageScroll"))
+            scrollPosition = old->verticalScrollBar()->value();
+    }
+    builtPage = page;
     auto* central = new QWidget;
     auto* row = new QHBoxLayout(central);
     row->setContentsMargins(0, 0, 0, 0);
     row->setSpacing(0);
     auto* side = new QFrame;
     side->setObjectName("sidebar");
-    side->setFixedWidth(218);
+    side->setFixedWidth(212);
     auto* nav = new QVBoxLayout(side);
     nav->setContentsMargins(16, 24, 16, 18);
     nav->setSpacing(7);
@@ -388,9 +374,17 @@ void LauncherWindow::rebuild() {
     auto* scroll = new QScrollArea;
     scroll->setWidgetResizable(true);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setObjectName("pageScroll");
     auto* content = new QWidget;
-    body = new QVBoxLayout(content);
-    body->setContentsMargins(32, 30, 32, 30);
+    auto* centering = new QHBoxLayout(content);
+    centering->setContentsMargins(0, 0, 0, 0);
+    auto* column = new QWidget;
+    column->setMaximumWidth(1040);
+    centering->addStretch();
+    centering->addWidget(column, 1000);
+    centering->addStretch();
+    body = new QVBoxLayout(column);
+    body->setContentsMargins(28, 28, 28, 28);
     body->setSpacing(16);
     scroll->setWidget(content);
     row->addWidget(scroll, 1);
@@ -399,9 +393,11 @@ void LauncherWindow::rebuild() {
     else if (page == "accounts") showAccounts();
     else if (page == "logs") showLogs();
     else showSettings();
-    body->addStretch();
+    if (page != "logs") body->addStretch();
     setCentralWidget(central);
     refreshUpdaterWidgets();
+    if (scrollPosition > 0)
+        QTimer::singleShot(0, scroll, [scroll, scrollPosition] { scroll->verticalScrollBar()->setValue(scrollPosition); });
 }
 void LauncherWindow::navigate(const QString& destination) {
     if (page == destination) return;
@@ -418,11 +414,12 @@ void LauncherWindow::closeEvent(QCloseEvent* event) {
     }
     QMainWindow::closeEvent(event);
 }
-void LauncherWindow::playGame(const Instance& instance) {
+void LauncherWindow::playGame(Instance instance) {
     if (gamePreparing || gameProcess || updater->state() == Updater::Downloading) return;
     const QString username = store.activeAccount();
     if (username.isEmpty()) { navigate("accounts"); notifyError(t("gameAccountRequired")); return; }
     const QString directory = store.instancePath(instance.id);
+    if (!QDir().mkpath(directory)) { notifyError(directory); return; }
     gameNatives = std::make_unique<QTemporaryDir>(QDir(directory).filePath("natives-XXXXXX"));
     if (!gameNatives->isValid()) { gameNatives.reset(); notifyError(directory); return; }
     const QString natives = gameNatives->path();
@@ -504,7 +501,7 @@ void LauncherWindow::showInstances() {
         text->addWidget(label(t("emptyTitle"), "section"));
         text->addWidget(label(t("emptyDescription"), "muted"));
         auto* create = new QPushButton(glyph("plus", Qt::white), t("createInstance"));
-        create->setObjectName("primary");
+        create->setProperty("variant", "primary");
         connect(create, &QPushButton::clicked, this, [this] { editInstance(); });
         text->addWidget(create, 0, Qt::AlignLeft);
         layout->addLayout(text, 1);
@@ -513,24 +510,24 @@ void LauncherWindow::showInstances() {
         return;
     }
     auto* create = new QPushButton(glyph("plus", Qt::white), t("createInstance"));
-    create->setObjectName("primary");
+    create->setProperty("variant", "primary");
     connect(create, &QPushButton::clicked, this, [this] { editInstance(); });
     body->addWidget(create, 0, Qt::AlignLeft);
     for (const auto& instance : store.instances()) {
         auto* card = panel();
         auto* layout = new QVBoxLayout(card);
         layout->setContentsMargins(18, 16, 18, 16);
-        layout->addWidget(label(instance.name, "section"));
+        layout->addWidget(shrinkable(label(instance.name, "section")));
         layout->addWidget(label(QString("%1  ·  %2 %3  ·  %4 MB").arg(instance.minecraft, instance.loader, instance.loaderVersion).arg(instance.ramMb), "muted"));
         auto* actions = new QHBoxLayout;
         auto* play = new QPushButton(t(gamePreparing ? "gamePreparing" : "play"));
         play->setObjectName("playButton");
-        play->setProperty("class", "primary");
-        play->setStyleSheet("QPushButton { background: #7662e8; color: white; border: 1px solid #8e7bf9; }");
+        play->setProperty("variant", "primary");
         play->setEnabled(!gamePreparing && !gameProcess && updater->state() != Updater::Downloading);
         connect(play, &QPushButton::clicked, this, [this, instance] { playGame(instance); });
         auto* edit = new QPushButton(glyph("edit"), t("edit"));
         auto* remove = new QPushButton(glyph("trash"), t("remove"));
+        remove->setProperty("variant", "danger");
         connect(edit, &QPushButton::clicked, this, [this, instance] { editInstance(&instance); });
         connect(remove, &QPushButton::clicked, this, [this, instance] { removeInstance(instance); });
         actions->addWidget(play);
@@ -546,6 +543,7 @@ void LauncherWindow::showMods() {
     auto* tabs = new QHBoxLayout;
     for (const bool browse : {false, true}) {
         auto* button = new QPushButton(t(browse ? "browseModrinth" : "installedMods"));
+        button->setObjectName("tab");
         button->setCheckable(true);
         button->setChecked(browserOpen == browse);
         button->setEnabled(!content->busy() && downloading.isEmpty());
@@ -601,7 +599,7 @@ void LauncherWindow::showMods() {
     actions->addWidget(optifine, 2, 0, 1, 2, Qt::AlignLeft);
     if (!modUpdates.isEmpty()) {
         auto* all = new QPushButton(t("updateAll"));
-        all->setObjectName("primary");
+        all->setProperty("variant", "primary");
         all->setEnabled(downloading.isEmpty() && !checkingMods);
         connect(all, &QPushButton::clicked, this, [this] {
             updateQueue = modUpdates.keys();
@@ -631,7 +629,7 @@ void LauncherWindow::showMods() {
         auto* row = panel();
         auto* layout = new QVBoxLayout(row);
         layout->setContentsMargins(16, 13, 16, 13);
-        layout->addWidget(label(file.fileName(), "section"));
+        layout->addWidget(shrinkable(label(file.fileName(), "section")));
         QString status = t(disabled ? "modDisabled" : "modEnabled");
         if (modUpdates.contains(path)) status += "  ·  " + t("updateAvailable").arg(modUpdates.value(path).value("version_number").toString());
         else if (checkedMods.contains(path)) status += "  ·  " + t("modNoUpdate");
@@ -646,7 +644,7 @@ void LauncherWindow::showMods() {
         buttons->addWidget(toggle);
         if (modUpdates.contains(path)) {
             auto* update = new QPushButton(t("updateMod"));
-            update->setObjectName("primary");
+            update->setProperty("variant", "primary");
             update->setEnabled(downloading.isEmpty());
             connect(update, &QPushButton::clicked, this, [this, path] { updateMod(path); });
             buttons->addWidget(update);
@@ -670,7 +668,7 @@ void LauncherWindow::showResourcePacks() {
         auto* row = panel();
         auto* layout = new QHBoxLayout(row);
         layout->setContentsMargins(16, 13, 16, 13);
-        layout->addWidget(label(file.fileName(), "section"), 1);
+        layout->addWidget(shrinkable(label(file.fileName(), "section")), 1);
         auto* remove = new QPushButton(glyph("trash"), t("remove"));
         const QString path = file.absoluteFilePath();
         connect(remove, &QPushButton::clicked, this, [this, path] { deleteResourcePack(path); });
@@ -678,13 +676,17 @@ void LauncherWindow::showResourcePacks() {
         body->addWidget(row);
     }
 }
-void LauncherWindow::deleteResourcePack(const QString& path) {
-    QMessageBox confirm(QMessageBox::Question, t("remove"), t("removeResourcePack").arg(QFileInfo(path).fileName()), QMessageBox::NoButton, this);
-    auto* yes = confirm.addButton(t("yes"), QMessageBox::AcceptRole);
-    auto* no = confirm.addButton(t("no"), QMessageBox::RejectRole);
-    confirm.setDefaultButton(no);
-    confirm.exec();
-    if (confirm.clickedButton() != yes) return;
+bool LauncherWindow::confirm(const QString& title, const QString& question) {
+    QMessageBox box(QMessageBox::Question, title, question, QMessageBox::NoButton, this);
+    box.setTextFormat(Qt::PlainText);
+    auto* yes = box.addButton(t("yes"), QMessageBox::AcceptRole);
+    auto* no = box.addButton(t("no"), QMessageBox::RejectRole);
+    box.setDefaultButton(no);
+    box.exec();
+    return box.clickedButton() == yes;
+}
+void LauncherWindow::deleteResourcePack(QString path) {
+    if (!confirm(t("remove"), t("removeResourcePack").arg(QFileInfo(path).fileName()))) return;
     if (!QFile::remove(path)) { notifyError(path); return; }
     rebuild();
 }
@@ -722,14 +724,9 @@ void LauncherWindow::toggleMod(const QString& path) {
     resetModChecks();
     rebuild();
 }
-void LauncherWindow::deleteMod(const QString& path) {
+void LauncherWindow::deleteMod(QString path) {
     if (!downloading.isEmpty()) return;
-    QMessageBox confirm(QMessageBox::Question, t("remove"), t("removeMod").arg(QFileInfo(path).fileName()), QMessageBox::NoButton, this);
-    auto* yes = confirm.addButton(t("yes"), QMessageBox::AcceptRole);
-    auto* no = confirm.addButton(t("no"), QMessageBox::RejectRole);
-    confirm.setDefaultButton(no);
-    confirm.exec();
-    if (confirm.clickedButton() != yes) return;
+    if (!confirm(t("remove"), t("removeMod").arg(QFileInfo(path).fileName()))) return;
     if (!QFile::remove(path)) { notifyError(path); return; }
     resetModChecks();
     rebuild();
@@ -904,12 +901,7 @@ void LauncherWindow::showAccounts() {
     remove->setEnabled(!store.activeAccount().isEmpty());
     connect(remove, &QPushButton::clicked, this, [this] {
         const QString name = store.activeAccount();
-        QMessageBox confirm(QMessageBox::Question, t("remove"), t("removeAccount").arg(name), QMessageBox::NoButton, this);
-        auto* yes = confirm.addButton(t("yes"), QMessageBox::AcceptRole);
-        auto* no = confirm.addButton(t("no"), QMessageBox::RejectRole);
-        confirm.setDefaultButton(no);
-        confirm.exec();
-        if (confirm.clickedButton() != yes) return;
+        if (!confirm(t("remove"), t("removeAccount").arg(name))) return;
         auto names = store.offlineAccounts();
         names.removeAll(name);
         QString error;
@@ -957,15 +949,20 @@ void LauncherWindow::showAccounts() {
 }
 void LauncherWindow::showLogs() {
     heading(t("logs"), t("logsSubtitle"));
-    auto* card = panel();
-    auto* layout = new QVBoxLayout(card);
-    layout->setContentsMargins(18, 18, 18, 18);
-    for (const auto& entry : logs) {
-        QString message = t(entry.first);
-        if (!entry.second.isEmpty()) message += "  ·  " + entry.second;
-        layout->addWidget(label(message));
-    }
-    body->addWidget(card);
+    auto* view = new QPlainTextEdit;
+    view->setObjectName("logView");
+    view->setReadOnly(true);
+    view->setMaximumBlockCount(5000);
+    view->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    view->setMinimumHeight(320);
+    QStringList lines;
+    for (const auto& entry : logs) lines.append(logLine(trn, entry));
+    view->setPlainText(lines.join('\n'));
+    view->moveCursor(QTextCursor::End);
+    body->addWidget(view, 1);
+    auto* copy = new QPushButton(t("copyLogs"));
+    connect(copy, &QPushButton::clicked, this, [view] { QApplication::clipboard()->setText(view->toPlainText()); });
+    body->addWidget(copy, 0, Qt::AlignLeft);
 }
 void LauncherWindow::showSettings() {
     heading(t("settings"), t("settingsSubtitle"));
@@ -996,7 +993,7 @@ void LauncherWindow::showSettings() {
     auto* storageLayout = new QVBoxLayout(storage);
     storageLayout->setContentsMargins(20, 20, 20, 20);
     storageLayout->addWidget(label(t("storage"), "section"));
-    storageLayout->addWidget(label(QDir::toNativeSeparators(store.root()), "muted"));
+    storageLayout->addWidget(shrinkable(label(QDir::toNativeSeparators(store.root()), "muted")));
     auto* open = new QPushButton(glyph("folder"), t("openFolder"));
     connect(open, &QPushButton::clicked, this, [this] {
         if (!QDesktopServices::openUrl(QUrl::fromLocalFile(store.root()))) notifyError(t("openFailed"));
@@ -1033,9 +1030,14 @@ void LauncherWindow::showSettings() {
         QString error;
         if (!store.setPaths(root, gh->text().trimmed(), error)) { notifyError(error); return; }
         addLog("logPathsSaved");
+        if (auto* saved = centralWidget()->findChild<QLabel*>("pathsSaved")) saved->setVisible(true);
         updater->check(store.githubCli());
     });
     pathLayout->addWidget(save, 0, Qt::AlignLeft);
+    auto* saved = label(t("settingsSaved"), "muted");
+    saved->setObjectName("pathsSaved");
+    saved->setVisible(false);
+    pathLayout->addWidget(saved);
     body->addWidget(paths);
     auto* updates = panel();
     auto* updateLayout = new QVBoxLayout(updates);
@@ -1053,7 +1055,7 @@ void LauncherWindow::showSettings() {
     connect(check, &QPushButton::clicked, this, [this] { updater->check(store.githubCli()); });
     auto* install = new QPushButton(t("installLauncherUpdate"));
     install->setObjectName("launcherUpdateInstall");
-    install->setStyleSheet("QPushButton { background: #7662e8; color: white; }");
+    install->setProperty("variant", "primary");
     connect(install, &QPushButton::clicked, this, [this] {
         if (!gamePreparing && !gameProcess) updater->download();
     });
@@ -1087,14 +1089,63 @@ void LauncherWindow::refreshUpdaterWidgets() {
         if (updater->progress() >= 0) progress->setValue(updater->progress());
     }
 }
+void LauncherWindow::installDownloadedUpdate(const QString& path) {
+#ifdef Q_OS_WIN
+    if (!QProcess::startDetached(path, {})) { notifyError(t("updateOpenFailed")); return; }
+    QApplication::quit();
+#elif defined(Q_OS_MACOS)
+    if (!QDesktopServices::openUrl(QUrl::fromLocalFile(path))) { notifyError(t("updateOpenFailed")); return; }
+    QApplication::quit();
+#else
+    const QString current = qEnvironmentVariable("APPIMAGE");
+    if (current.isEmpty() || !path.endsWith(".AppImage")) {
+        // Opening a local .deb is unreliable across Ubuntu versions, so show the command and stay open.
+        QMessageBox info(QMessageBox::Information, t("launcherUpdates"),
+            t("updateDebReady").arg("sudo apt install \"" + path + "\""), QMessageBox::NoButton, this);
+        info.setTextFormat(Qt::PlainText);
+        info.setTextInteractionFlags(Qt::TextSelectableByMouse);
+        info.addButton(t("ok"), QMessageBox::AcceptRole);
+        info.exec();
+        return;
+    }
+    const auto executable = QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner |
+        QFileDevice::ReadGroup | QFileDevice::ExeGroup | QFileDevice::ReadOther | QFileDevice::ExeOther;
+    // Replace the running AppImage atomically; if its folder is read-only, run the download instead.
+    QString program = path;
+    const QString staged = current + ".new";
+    QFile::remove(staged);
+    if (QFile::copy(path, staged) && QFile::setPermissions(staged, executable) &&
+        std::rename(QFile::encodeName(staged).constData(), QFile::encodeName(current).constData()) == 0) {
+        program = current;
+        QFile::remove(path);
+    } else {
+        QFile::remove(staged);
+        if (!QFile::setPermissions(path, executable)) { notifyError(t("updateOpenFailed")); return; }
+    }
+    auto environment = QProcessEnvironment::systemEnvironment();
+    // These point into the old AppImage mount, which disappears when this process exits.
+    for (const char* name : {"APPDIR", "APPIMAGE", "ARGV0", "OWD", "QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH"})
+        environment.remove(name);
+    QProcess process;
+    process.setProgram(program);
+    process.setProcessEnvironment(environment);
+    if (!process.startDetached()) { notifyError(t("updateOpenFailed")); return; }
+    QApplication::quit();
+#endif
+}
 void LauncherWindow::notifyError(const QString& detail) {
     QMessageBox box(QMessageBox::Warning, t("error"), t("errorDescription") + "\n\n" + detail, QMessageBox::NoButton, this);
+    box.setTextFormat(Qt::PlainText);
     box.addButton(t("ok"), QMessageBox::AcceptRole);
     box.exec();
 }
 void LauncherWindow::addLog(const QString& key, const QString& value) {
     logs.append({key, value});
     if (logs.size() > 1000) logs.removeFirst();
+    if (page == "logs" && centralWidget()) {
+        if (auto* view = centralWidget()->findChild<QPlainTextEdit*>("logView"))
+            view->appendPlainText(logLine(trn, logs.last()));
+    }
 }
 void LauncherWindow::editInstance(const Instance* existing) {
     const bool editing = existing != nullptr;
@@ -1110,6 +1161,9 @@ void LauncherWindow::editInstance(const Instance* existing) {
     form->setRowWrapPolicy(QFormLayout::WrapLongRows);
     form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     form->setSpacing(10);
+    // macOS and Fusion defaults differ, so alignment is set explicitly.
+    form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    form->setFormAlignment(Qt::AlignLeft | Qt::AlignTop);
     auto* name = new QLineEdit(item.name);
     auto* minecraft = new QComboBox;
     minecraft->setEditable(true);
@@ -1208,7 +1262,7 @@ void LauncherWindow::editInstance(const Instance* existing) {
     if (loaderVersion->isEnabled()) loaderTimer.start(0);
     auto* buttons = new QDialogButtonBox;
     auto* save = buttons->addButton(t("save"), QDialogButtonBox::AcceptRole);
-    save->setObjectName("primary");
+    save->setProperty("variant", "primary");
     buttons->addButton(t("cancel"), QDialogButtonBox::RejectRole);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
@@ -1266,13 +1320,8 @@ void LauncherWindow::editInstance(const Instance* existing) {
     addLog(editing ? "logEdited" : "logCreated", item.name);
     rebuild();
 }
-void LauncherWindow::removeInstance(const Instance& instance) {
-    QMessageBox confirmation(QMessageBox::Question, t("remove"), t("removeConfirm").arg(instance.name), QMessageBox::NoButton, this);
-    auto* yes = confirmation.addButton(t("yes"), QMessageBox::AcceptRole);
-    auto* no = confirmation.addButton(t("no"), QMessageBox::RejectRole);
-    confirmation.setDefaultButton(no);
-    confirmation.exec();
-    if (confirmation.clickedButton() != yes) return;
+void LauncherWindow::removeInstance(Instance instance) {
+    if (!confirm(t("remove"), t("removeConfirm").arg(instance.name))) return;
     QString error;
     if (!store.removeInstance(instance.id, error)) { notifyError(error); return; }
     addLog("logRemoved", instance.name);
@@ -1364,7 +1413,7 @@ void LauncherWindow::showBrowser() {
         browserSort = sort->itemData(index).toString(); browserOffset = 0; searchBrowser();
     });
     auto* submit = new QPushButton(t("searchModrinth"));
-    submit->setObjectName("primary");
+    submit->setProperty("variant", "primary");
     connect(submit, &QPushButton::clicked, this, [this] { browserOffset = 0; searchBrowser(); });
     row->addWidget(sort); row->addWidget(submit); row->addStretch();
     controls->addLayout(row);
@@ -1402,7 +1451,7 @@ void LauncherWindow::renderBrowserResults() {
     }
     if (browserLoading) { results->addWidget(label(t("browserLoading"), "muted")); return; }
     if (!browserError.isEmpty()) {
-        results->addWidget(label(browserError, "muted"));
+        results->addWidget(shrinkable(label(browserError, "muted")));
         auto* retry = new QPushButton(t("browserRetry"));
         connect(retry, &QPushButton::clicked, this, [this] { searchBrowser(); });
         results->addWidget(retry, 0, Qt::AlignLeft);
@@ -1430,14 +1479,14 @@ void LauncherWindow::renderBrowserResults() {
             });
         }
         auto* details = new QVBoxLayout;
-        details->addWidget(label(hit.value("title").toString(), "section"));
+        details->addWidget(shrinkable(label(hit.value("title").toString(), "section")));
         details->addWidget(label(t("browserBy").arg(hit.value("author").toString()) + " · " +
             t("browserDownloads").arg(QLocale().toString(hit.value("downloads").toInt())), "muted"));
         top->addLayout(details, 1);
         layout->addLayout(top);
-        layout->addWidget(label(hit.value("description").toString()));
+        layout->addWidget(shrinkable(label(hit.value("description").toString())));
         auto* install = new QPushButton(t("install"));
-        install->setObjectName("primary");
+        install->setProperty("variant", "primary");
         install->setEnabled(!content->busy() && (browserType == "modpack" || canInstall));
         connect(install, &QPushButton::clicked, this, [this, hit] { installBrowserProject(hit); });
         layout->addWidget(install, 0, Qt::AlignLeft);
@@ -1522,12 +1571,7 @@ void LauncherWindow::installSkinPack() {
     const QString directory = store.instancePath(instance.id);
     const QString target = QDir(directory).filePath("resourcepacks/AI-Launcher-Skin.zip");
     if (QFileInfo::exists(target)) {
-        QMessageBox confirm(QMessageBox::Question, t("installSkinPack"), t("replaceSkinPack"), QMessageBox::NoButton, this);
-        auto* yes = confirm.addButton(t("yes"), QMessageBox::AcceptRole);
-        auto* no = confirm.addButton(t("no"), QMessageBox::RejectRole);
-        confirm.setDefaultButton(no);
-        confirm.exec();
-        if (confirm.clickedButton() != yes) return;
+        if (!confirm(t("installSkinPack"), t("replaceSkinPack"))) return;
     }
     const QString skin = QDir(store.root()).filePath("skins/" + store.activeAccount() + ".png");
     const QString error = Game::createSkinPack(store.minecraftDirectory(), instance.minecraft, skin, directory);

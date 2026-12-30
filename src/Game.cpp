@@ -1,6 +1,7 @@
 #include "Game.h"
 #include "Launcher.h"
 #include "OptiFineInstaller.h"
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QDirIterator>
@@ -39,7 +40,12 @@ QString osName() {
 bool ruleMatches(const QJsonObject& rule) {
     const auto os = rule.value("os").toObject();
     if (os.contains("name") && os.value("name").toString() != osName()) return false;
-    if (os.contains("arch") && !QRegularExpression(os.value("arch").toString()).match(QSysInfo::currentCpuArchitecture()).hasMatch()) return false;
+    if (os.contains("arch")) {
+        // Mojang calls 32-bit Intel "x86"; an unanchored match would also accept "x86_64".
+        QString arch = QSysInfo::currentCpuArchitecture();
+        if (arch == "i386") arch = "x86";
+        if (!QRegularExpression(QRegularExpression::anchoredPattern(os.value("arch").toString())).match(arch).hasMatch()) return false;
+    }
     if (os.contains("version") && !QRegularExpression(os.value("version").toString()).match(QSysInfo::kernelVersion()).hasMatch()) return false;
     const auto features = rule.value("features").toObject();
     for (auto it = features.begin(); it != features.end(); ++it) if (it.value().toBool()) return false;
@@ -136,16 +142,6 @@ void appendArguments(QStringList& target, const QJsonArray& args) {
         else for (const auto& v : arg.toArray()) target.append(v.toString());
     }
 }
-QString findJava(const Instance& instance, const QString& source, const QString& component) {
-    if (!instance.javaPath.isEmpty()) return instance.javaPath;
-    const QDir runtime(QDir(source).filePath("runtime"));
-    QDirIterator iter(runtime.absolutePath(), {"java", "java.exe"}, QDir::Files, QDirIterator::Subdirectories);
-    while (iter.hasNext()) {
-        const QString path = iter.next();
-        if (!component.isEmpty() && path.contains(component, Qt::CaseInsensitive)) return path;
-    }
-    return QStandardPaths::findExecutable("java");
-}
 int javaMajor(const QString& program) {
     QProcess process;
     process.start(program, {"-version"});
@@ -154,8 +150,84 @@ int javaMajor(const QString& program) {
     const auto match = QRegularExpression("version\\s+\"(?:1\\.)?(\\d+)").match(output);
     return match.hasMatch() ? match.captured(1).toInt() : 0;
 }
+QString javaName() {
+#ifdef Q_OS_WIN
+    return "java.exe";
+#else
+    return "java";
+#endif
+}
+void addJavaHome(QVector<JavaRuntime>& result, const QString& home) {
+    const QFileInfo program(QDir(home).filePath("bin/" + javaName()));
+    if (!program.isFile() || !program.isExecutable()) return;
+    // The "release" file avoids starting a JVM for every installed runtime.
+    int major = 0;
+    QFile release(QDir(home).filePath("release"));
+    if (release.open(QIODevice::ReadOnly)) {
+        const auto match = QRegularExpression("JAVA_VERSION=\"(?:1\\.)?(\\d+)").match(QString::fromUtf8(release.readAll()));
+        if (match.hasMatch()) major = match.captured(1).toInt();
+    }
+    if (major == 0) major = javaMajor(program.absoluteFilePath());
+    if (major > 0) result.append({program.absoluteFilePath(), major});
+}
+void addJavaHomes(QVector<JavaRuntime>& result, const QString& root) {
+    for (const auto& entry : QDir(root).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+#ifdef Q_OS_MACOS
+        addJavaHome(result, entry.absoluteFilePath() + "/Contents/Home");
+#endif
+        addJavaHome(result, entry.absoluteFilePath());
+    }
+}
+QString findJava(const Instance& instance, const QString& source, const QString& component, int required) {
+    if (!instance.javaPath.isEmpty()) {
+        if (instance.javaPath.contains('/') || instance.javaPath.contains('\\')) return instance.javaPath;
+        const QString onPath = QStandardPaths::findExecutable(instance.javaPath);
+        return onPath.isEmpty() ? instance.javaPath : onPath;
+    }
+    if (!component.isEmpty()) {
+        QDirIterator iter(QDir(source).filePath("runtime"), {javaName()}, QDir::Files, QDirIterator::Subdirectories);
+        while (iter.hasNext()) {
+            const QString path = iter.next();
+            if (path.contains("/" + component + "/", Qt::CaseInsensitive) && QFileInfo(path).isExecutable()) return path;
+        }
+    }
+    const QString selected = Game::selectJava(Game::javaRuntimes(), required);
+    // Falling back to PATH keeps the more helpful "Java is too old" message.
+    return selected.isEmpty() ? QStandardPaths::findExecutable("java") : selected;
+}
 }
 
+QVector<JavaRuntime> Game::javaRuntimes() {
+    QVector<JavaRuntime> result;
+    // Runtimes shipped inside the AppImage come first.
+    addJavaHomes(result, QDir::cleanPath(QCoreApplication::applicationDirPath() + "/../lib/ai-launcher/jre"));
+    const QString home = qEnvironmentVariable("JAVA_HOME");
+    if (!home.isEmpty()) addJavaHome(result, home);
+#ifdef Q_OS_WIN
+    const QString programs = qEnvironmentVariable("ProgramFiles");
+    if (!programs.isEmpty())
+        for (const char* vendor : {"Java", "Eclipse Adoptium", "Microsoft", "Zulu", "BellSoft"})
+            addJavaHomes(result, QDir(programs).filePath(vendor));
+#elif defined(Q_OS_MACOS)
+    addJavaHomes(result, "/Library/Java/JavaVirtualMachines");
+#else
+    addJavaHomes(result, "/usr/lib/jvm");
+#endif
+    const QString onPath = QStandardPaths::findExecutable("java");
+    if (!onPath.isEmpty()) {
+        const int major = javaMajor(onPath);
+        if (major > 0) result.append({onPath, major});
+    }
+    return result;
+}
+QString Game::selectJava(const QVector<JavaRuntime>& runtimes, int required) {
+    const JavaRuntime* best = nullptr;
+    for (const auto& runtime : runtimes) {
+        if (runtime.major < required) continue;
+        if (!best || runtime.major < best->major) best = &runtime;
+    }
+    return best ? best->path : QString();
+}
 QString Game::defaultMinecraftDirectory() {
 #ifdef Q_OS_WIN
     const QString roaming = qEnvironmentVariable("APPDATA");
@@ -168,7 +240,8 @@ QString Game::defaultMinecraftDirectory() {
 }
 QString Game::javaExecutable(const Instance& instance, const QString& source) {
     const auto version = readJson(versionJson(source, instance.minecraft));
-    return findJava(instance, source, version.value("javaVersion").toObject().value("component").toString());
+    const auto java = version.value("javaVersion").toObject();
+    return findJava(instance, source, java.value("component").toString(), java.value("majorVersion").toInt(8));
 }
 QString Game::offlineUuid(const QString& username) {
     QByteArray bytes = QCryptographicHash::hash(("OfflinePlayer:" + username).toUtf8(), QCryptographicHash::Md5);
@@ -316,7 +389,7 @@ GamePlan Game::prepare(const Instance& instance, const QString& source, const QS
     }
     const auto javaVersion = merged.value("javaVersion").toObject();
     const int requiredJava = javaVersion.value("majorVersion").toInt(8);
-    plan.java = findJava(instance, source, javaVersion.value("component").toString());
+    plan.java = findJava(instance, source, javaVersion.value("component").toString(), requiredJava);
     if (plan.java.isEmpty() || !QFileInfo::exists(plan.java)) { plan.error = "javaMissing"; plan.detail = QString::number(requiredJava); return plan; }
     if (checkJava && javaMajor(plan.java) < requiredJava) { plan.error = "javaWrong"; plan.detail = QString::number(requiredJava); return plan; }
     if (game.isEmpty()) game = QProcess::splitCommand(merged.value("minecraftArguments").toString());

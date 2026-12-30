@@ -67,7 +67,10 @@ QNetworkReply* Catalog::send(const QUrl& url, const QByteArray* payload, QObject
     QNetworkRequest request(url);
     request.setRawHeader("User-Agent", "AI-Launcher/" APP_VERSION " (https://github.com/Diament5304v2/AI-Launcher)");
     request.setTransferTimeout(90000);
-    if (!cache) request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
+    if (!cache) {
+        request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
+        request.setAttribute(QNetworkRequest::CacheSaveControlAttribute, false);
+    }
     QNetworkReply* reply;
     if (payload) {
         request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
