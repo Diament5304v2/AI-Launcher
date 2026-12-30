@@ -1,5 +1,6 @@
 #include "Game.h"
 #include "Launcher.h"
+#include "OptiFineInstaller.h"
 #include <QCryptographicHash>
 #include <QDir>
 #include <QDirIterator>
@@ -55,6 +56,13 @@ bool allowed(const QJsonObject& object) {
 }
 QString versionJson(const QString& root, const QString& id) {
     return QDir(root).filePath("versions/" + id + "/" + id + ".json");
+}
+QString localFile(const QString& source, const QString& overlay, const QString& relative) {
+    if (!overlay.isEmpty()) {
+        const QString candidate = QDir(overlay).filePath(relative);
+        if (QFileInfo::exists(candidate)) return candidate;
+    }
+    return QDir(source).filePath(relative);
 }
 QString mavenPath(const QString& coordinate) {
     const auto parts = coordinate.split(':');
@@ -158,6 +166,10 @@ QString Game::defaultMinecraftDirectory() {
     return QDir::home().filePath(".minecraft");
 #endif
 }
+QString Game::javaExecutable(const Instance& instance, const QString& source) {
+    const auto version = readJson(versionJson(source, instance.minecraft));
+    return findJava(instance, source, version.value("javaVersion").toObject().value("component").toString());
+}
 QString Game::offlineUuid(const QString& username) {
     QByteArray bytes = QCryptographicHash::hash(("OfflinePlayer:" + username).toUtf8(), QCryptographicHash::Md5);
     bytes[6] = char((quint8(bytes[6]) & 0x0f) | 0x30);
@@ -225,7 +237,10 @@ GamePlan Game::prepare(const Instance& instance, const QString& source, const QS
     GamePlan plan;
     plan.workingDirectory = gameDir;
     if (!simpleName(instance.minecraft)) { plan.error = "gameProfileMissing"; return plan; }
-    const QString profileId = findProfile(instance, source);
+    const QString overlay = instance.loader == "OptiFine"
+        ? OptiFineInstaller::runtimeDirectory(gameDir, instance.minecraft, instance.loaderVersion) : QString();
+    const QString profileId = instance.loader == "OptiFine"
+        ? OptiFineInstaller::profileId(overlay, instance.minecraft, instance.loaderVersion) : findProfile(instance, source);
     if (!simpleName(profileId)) { plan.error = "gameProfileMissing"; plan.detail = instance.minecraft; return plan; }
     QVector<QJsonObject> chain;
     QSet<QString> seen;
@@ -233,7 +248,8 @@ GamePlan Game::prepare(const Instance& instance, const QString& source, const QS
     while (!id.isEmpty()) {
         if (!simpleName(id) || seen.contains(id) || chain.size() >= 12) { plan.error = "gameProfileInvalid"; return plan; }
         seen.insert(id);
-        const auto obj = readJson(versionJson(source, id));
+        auto obj = overlay.isEmpty() ? QJsonObject() : readJson(versionJson(overlay, id));
+        if (obj.isEmpty()) obj = readJson(versionJson(source, id));
         if (obj.isEmpty()) { plan.error = "gameProfileMissing"; plan.detail = id; return plan; }
         chain.prepend(obj);
         id = obj.value("inheritsFrom").toString();
@@ -254,7 +270,7 @@ GamePlan Game::prepare(const Instance& instance, const QString& source, const QS
     const QString baseId = chain.first().value("id").toString(instance.minecraft);
     const QString jarId = merged.value("jar").toString(baseId);
     if (!simpleName(jarId)) { plan.error = "gameProfileInvalid"; return plan; }
-    const QString jar = QDir(source).filePath("versions/" + jarId + "/" + jarId + ".jar");
+    const QString jar = localFile(source, overlay, "versions/" + jarId + "/" + jarId + ".jar");
     if (!QFileInfo::exists(jar)) { plan.error = "gameFilesMissing"; plan.detail = jar; return plan; }
     const QString assets = QDir(source).filePath("assets");
     const QString assetIndex = merged.value("assetIndex").toObject().value("id").toString(merged.value("assets").toString());
@@ -274,7 +290,7 @@ GamePlan Game::prepare(const Instance& instance, const QString& source, const QS
         if (path.isEmpty() && !coordinate.isEmpty()) path = mavenPath(coordinate);
         if (!path.isEmpty()) {
             if (!relativePath(path)) { plan.error = "gameProfileInvalid"; return plan; }
-            const QString full = QDir(source).filePath("libraries/" + path);
+            const QString full = localFile(source, overlay, "libraries/" + path);
             if (!QFileInfo::exists(full)) { plan.error = "gameFilesMissing"; plan.detail = full; return plan; }
             const auto parts = coordinate.split(':');
             const QString key = parts.size() >= 3 ? parts[0] + ":" + parts[1] + (parts.size() > 3 ? ":" + parts[3] : "") : path;
@@ -287,7 +303,7 @@ GamePlan Game::prepare(const Instance& instance, const QString& source, const QS
         if (!classifier.isEmpty()) {
             const QString nativePath = downloads.value("classifiers").toObject().value(classifier).toObject().value("path").toString();
             if (!relativePath(nativePath)) { plan.error = "gameProfileInvalid"; return plan; }
-            const QString full = QDir(source).filePath("libraries/" + nativePath);
+            const QString full = localFile(source, overlay, "libraries/" + nativePath);
             if (!QFileInfo::exists(full)) { plan.error = "gameFilesMissing"; plan.detail = full; return plan; }
             nativeArchives.append(full);
         }

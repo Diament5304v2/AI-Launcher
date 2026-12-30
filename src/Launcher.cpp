@@ -3,6 +3,7 @@
 #include "Game.h"
 #include "Updater.h"
 #include "Content.h"
+#include "OptiFineInstaller.h"
 #include <QApplication>
 #include <QComboBox>
 #include <QCheckBox>
@@ -34,6 +35,7 @@
 #include <QPainterPath>
 #include <QPushButton>
 #include <QProgressBar>
+#include <QProgressDialog>
 #include <QProcess>
 #include <QSignalBlocker>
 #include <QSaveFile>
@@ -736,7 +738,7 @@ void LauncherWindow::checkMods() {
     if (checkingMods || !downloading.isEmpty() || modsDirectory().isEmpty()) return;
     Instance instance;
     for (const auto& i : store.instances()) if (i.id == modInstance) instance = i;
-    if (instance.loader.isEmpty() || instance.loader == "Vanilla") { notifyError(t("modLoaderRequired")); return; }
+    if (instance.loader.isEmpty() || instance.loader == "Vanilla" || instance.loader == "OptiFine") { notifyError(t("modLoaderRequired")); return; }
     QStringList paths;
     for (const auto& file : QDir(modsDirectory()).entryInfoList({"*.jar", "*.jar.disabled"}, QDir::Files))
         paths.append(file.absoluteFilePath());
@@ -1115,7 +1117,7 @@ void LauncherWindow::editInstance(const Instance* existing) {
     minecraft->addItems({"1.21.1", "1.20.1", "1.19.4"});
     if (!item.minecraft.isEmpty()) minecraft->setEditText(item.minecraft);
     auto* loader = new QComboBox;
-    loader->addItems({"Vanilla", "Fabric", "Forge", "NeoForge"});
+    loader->addItems({"Vanilla", "Fabric", "Forge", "NeoForge", "OptiFine"});
     if (loader->findText(item.loader) >= 0) loader->setCurrentText(item.loader);
     auto* loaderVersion = new QComboBox;
     loaderVersion->setEditable(true);
@@ -1227,6 +1229,38 @@ void LauncherWindow::editInstance(const Instance* existing) {
     item.loaderVersion = item.loader == "Vanilla" ? QString() : loaderVersion->currentText().trimmed();
     item.ramMb = ram->value();
     item.javaPath = java->text().trimmed();
+    if (item.loader == "OptiFine") {
+        if (item.id.isEmpty()) item.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        auto* installer = new OptiFineInstaller(catalog, QDir(store.root()).filePath("cache"), this);
+        auto* progress = new QProgressDialog(t("optifineInstalling"), {}, 0, 0, this);
+        progress->setCancelButton(nullptr);
+        progress->setWindowModality(Qt::WindowModal);
+        progress->setWindowFlag(Qt::WindowCloseButtonHint, false);
+        progress->setMinimumDuration(0);
+        progress->setAutoClose(false);
+        progress->setAutoReset(false);
+        connect(installer, &OptiFineInstaller::progress, progress, [progress](int percent) {
+            progress->setRange(0, percent < 0 ? 0 : 100);
+            if (percent >= 0) progress->setValue(percent);
+        });
+        connect(installer, &OptiFineInstaller::finished, this, [this, installer, progress, item, editing]
+                (bool success, const QString& key, const QString& detail) {
+            progress->close();
+            progress->deleteLater();
+            installer->deleteLater();
+            if (!success) {
+                notifyError(t(key) + (detail.isEmpty() ? QString() : "\n" + detail));
+                return;
+            }
+            QString error;
+            if (!store.saveInstance(item, error)) { notifyError(error); return; }
+            addLog(editing ? "logEdited" : "logCreated", item.name);
+            rebuild();
+        });
+        progress->show();
+        installer->install(item, store.minecraftDirectory(), store.instancePath(item.id));
+        return;
+    }
     QString error;
     if (!store.saveInstance(item, error)) { notifyError(error); return; }
     addLog(editing ? "logEdited" : "logCreated", item.name);
@@ -1257,7 +1291,7 @@ void LauncherWindow::searchBrowser() {
     if ((browserType == "mod" || browserType == "resourcepack") && browserCompatible) {
         for (const auto& instance : store.instances()) {
             if (instance.id != modInstance) continue;
-            if (browserType == "resourcepack" || instance.loader != "Vanilla") {
+            if (browserType == "resourcepack" || (instance.loader != "Vanilla" && instance.loader != "OptiFine")) {
                 minecraft = instance.minecraft; loader = instance.loader;
             }
             break;
@@ -1358,7 +1392,8 @@ void LauncherWindow::renderBrowserResults() {
     clear(clear, results);
     bool canInstall = false;
     for (const auto& instance : store.instances())
-        if (instance.id == modInstance && (browserType == "resourcepack" || instance.loader != "Vanilla")) canInstall = true;
+        if (instance.id == modInstance && (browserType == "resourcepack" ||
+            (instance.loader != "Vanilla" && instance.loader != "OptiFine"))) canInstall = true;
     if (content->busy()) {
         auto* bar = new QProgressBar;
         bar->setObjectName("contentProgress");

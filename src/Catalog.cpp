@@ -117,6 +117,7 @@ QStringList Catalog::minecraftVersions(const QByteArray& data) {
     return result;
 }
 QStringList Catalog::loaderUrls(const QString& loader, const QString& minecraft) {
+    if (loader == "OptiFine") return {"https://optifine.net/downloads"};
     if (loader == "Fabric")
         return {QString("https://meta.fabricmc.net/v2/versions/loader/%1").arg(QString::fromLatin1(QUrl::toPercentEncoding(minecraft)))};
     if (loader == "Forge") return {"https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml"};
@@ -125,7 +126,14 @@ QStringList Catalog::loaderUrls(const QString& loader, const QString& minecraft)
 }
 QStringList Catalog::loaderVersions(const QString& loader, const QString& minecraft, const QByteArray& data) {
     QStringList result;
-    if (loader == "Fabric") {
+    if (loader == "OptiFine") {
+        if (minecraft.isEmpty()) return {};
+        const QRegularExpression link("adloadx\\?f=(?:preview_)?OptiFine_" +
+            QRegularExpression::escape(minecraft) + "_([A-Za-z0-9_]+)\\.jar",
+            QRegularExpression::CaseInsensitiveOption);
+        auto matches = link.globalMatch(QString::fromUtf8(data));
+        while (matches.hasNext()) result.append(matches.next().captured(1));
+    } else if (loader == "Fabric") {
         for (const auto& value : QJsonDocument::fromJson(data).array()) {
             const auto obj = value.toObject().value("loader").toObject();
             if (obj.value("stable").toBool()) result.append(obj.value("version").toString());

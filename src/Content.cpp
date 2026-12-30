@@ -65,7 +65,7 @@ void Content::finish(bool success, const QString& key) {
 void Content::installMod(const QString& project, const QString& minecraft, const QString& loaderName, const QString& modsDirectory) {
     if (!begin(false)) return;
     game = minecraft; loader = loaderName.toLower(); destination = modsDirectory;
-    if (loader == "vanilla" || loader.isEmpty()) { finish(false, "modLoaderRequired"); return; }
+    if (loader == "vanilla" || loader == "optifine" || loader.isEmpty()) { finish(false, "modLoaderRequired"); return; }
     resolveProject(project);
 }
 void Content::resolveProject(const QString& project) {

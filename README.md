@@ -8,21 +8,23 @@ A cross-platform Minecraft launcher foundation built with C++17 and Qt 6 Widgets
 
 The launcher includes a dark desktop interface, live English and Polish localization, persistent settings, local instance creation and editing, and a session activity log.
 
-Minecraft release versions and Fabric, Forge and NeoForge loader versions can be selected from dropdowns populated from their metadata services. Manual entry remains available when the services are offline.
+Minecraft release versions and Fabric, Forge, NeoForge and OptiFine versions can be selected from dropdowns populated from their metadata services. Manual entry remains available when the services are offline.
 
 The Mods page includes a Modrinth browser with search, sorting and pagination. Select a modded instance to install a compatible mod and its required dependencies. Modpacks are installed as new instances using the Modrinth pack index and client overrides. Downloads are checked against the hashes supplied by Modrinth. The browser skips standalone audio files in packs. Existing local JAR files can also be imported, enabled or disabled, and checked for compatible Modrinth updates. Updates can be applied individually or together.
 
 Choose **Resource packs** in the Modrinth browser to find and install a ZIP for the selected instance’s Minecraft version. Installed packs appear alongside installed mods. Enable a pack in Minecraft’s Resource Packs menu. Modrinth PNG, JPEG and WebP project icons are supported by the browser.
 
-The OptiFine action opens an official installer JAR selected from your computer using Java. Obtain the installer from [OptiFine](https://optifine.net/downloads). Accounts supports a local PNG skin and head preview for each offline username. For a 64×64 skin, choose **Install skin resource pack**, select an instance, and enable AI-Launcher-Skin in Minecraft’s Resource Packs menu. This requires a local modern Minecraft client with resource format 65 or newer. The pack replaces default skin textures locally, including those of other players using defaults. It does not change a Microsoft profile.
+To install OptiFine, create or edit an instance, select **OptiFine** as the loader and choose an edition. Saving downloads the official installer and installs it automatically into the instance. No separate OptiFine file is needed. The matching vanilla Minecraft version must already exist in the Minecraft folder selected in Settings, and a compatible Java executable must be available. OptiFine runs as a standalone loader and does not provide Fabric or Forge mod support. The installer is obtained directly from [OptiFine](https://optifine.net/downloads) and is not redistributed with AI Launcher. The separate OptiFine action remains available for opening a local installer.
+
+Accounts supports a local PNG skin and head preview for each offline username. For a 64×64 skin, choose **Install skin resource pack**, select an instance, and enable AI-Launcher-Skin in Minecraft’s Resource Packs menu. This requires a local modern Minecraft client with resource format 65 or newer. The pack replaces default skin textures locally, including those of other players using defaults. It does not change a Microsoft profile.
 
 Offline usernames can be saved and selected locally. Microsoft premium sign-in is unavailable. Removing an instance removes its entry from the list and keeps its data folder.
 
 ## Playing
 
-Install the desired Minecraft version and loader in an existing Minecraft installation. In Settings, select its folder containing `versions`, `libraries`, and `assets`. Create an offline account, choose an instance matching the installed version and loader, then click **Play**. A Modrinth pack creates an instance with the version and loader from its manifest. Install that matching game and loader in the source folder before playing. The instance keeps its own mods and saves. Java is located from the instance setting, the local Minecraft runtime, or PATH. Set the Java executable in the instance if needed.
+Install the desired Minecraft version in an existing Minecraft installation. In Settings, select its folder containing `versions`, `libraries`, and `assets`. Create an offline account, choose an instance matching the installed version, then click **Play**. Fabric, Forge and NeoForge must already be installed in the source folder. OptiFine is installed from the instance form. A Modrinth pack creates an instance with the version and loader from its manifest. The instance keeps its own mods and saves. Java is located from the instance setting, the local Minecraft runtime, or PATH. Set the Java executable in the instance if needed.
 
-Play uses existing local game files. The launcher does not download Minecraft or install loaders. Offline accounts do not provide access to servers requiring Microsoft authentication.
+Play uses existing local game files. The launcher does not download Minecraft. Offline accounts do not provide access to servers requiring Microsoft authentication.
 
 ## Launcher updates
 

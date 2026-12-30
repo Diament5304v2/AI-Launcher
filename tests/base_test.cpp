@@ -2,6 +2,7 @@
 #include "Catalog.h"
 #include "Content.h"
 #include "Game.h"
+#include "OptiFineInstaller.h"
 #include "Updater.h"
 #include <QApplication>
 #include <QComboBox>
@@ -166,6 +167,54 @@ bool gamePlanTest(const QString& root) {
     profile.minecraft = "missing";
     return Game::prepare(profile, source, instance, "PlayerOne", natives, false).error == "gameProfileMissing";
 }
+bool optifinePlanTest(const QString& root) {
+    const QString source = root + "/source", instance = root + "/instance", natives = root + "/natives";
+    const QString runtime = OptiFineInstaller::runtimeDirectory(instance, "1.21.1", "HD_U_TEST");
+    if (!QDir().mkpath(natives) ||
+        !writeFile(source + "/versions/1.21.1/1.21.1.json",
+            R"({"id":"1.21.1","mainClass":"example.Main","arguments":{"jvm":["-cp","${classpath}"],"game":[]}})") ||
+        !writeFile(source + "/versions/1.21.1/1.21.1.jar", "fixture") ||
+        !writeFile(runtime + "/versions/test-optifine/test-optifine.json",
+            R"({"id":"test-optifine","inheritsFrom":"1.21.1","mainClass":"net.minecraft.launchwrapper.Launch","libraries":[{"name":"optifine:OptiFine:1.21.1_HD_U_TEST"}],"arguments":{"game":["--tweakClass","optifine.OptiFineTweaker"]}})") ||
+        !writeFile(runtime + "/libraries/optifine/OptiFine/1.21.1_HD_U_TEST/OptiFine-1.21.1_HD_U_TEST.jar", "fixture") ||
+        !writeFile(root + "/java", "fixture")) return false;
+    Instance profile;
+    profile.minecraft = "1.21.1"; profile.loader = "OptiFine"; profile.loaderVersion = "HD_U_TEST"; profile.javaPath = root + "/java";
+    const auto plan = Game::prepare(profile, source, instance, "PlayerOne", natives, false);
+    return plan.error.isEmpty() && plan.arguments.contains("optifine.OptiFineTweaker") &&
+        OptiFineInstaller::profileId(runtime, profile.minecraft, profile.loaderVersion) == "test-optifine";
+}
+bool liveOptifine(const QString& root) {
+    const QString source = qEnvironmentVariable("AI_LAUNCHER_OPTIFINE_GAME");
+    const QString cache = root + "/cache", instanceDir = root + "/instance";
+    if (!QDir().mkpath(cache) || !QDir().mkpath(instanceDir)) return false;
+    Catalog catalog(root + "/network");
+    OptiFineInstaller installer(&catalog, cache);
+    Instance instance;
+    instance.minecraft = qEnvironmentVariable("AI_LAUNCHER_OPTIFINE_VERSION", "1.21.11");
+    instance.loader = "OptiFine";
+    instance.loaderVersion = qEnvironmentVariable("AI_LAUNCHER_OPTIFINE_EDITION", "HD_U_J9");
+    instance.javaPath = qEnvironmentVariable("AI_LAUNCHER_OPTIFINE_JAVA");
+    const auto editions = Catalog::loaderVersions("OptiFine", instance.minecraft,
+        fetch(catalog, QUrl(Catalog::loaderUrls("OptiFine", instance.minecraft).first())));
+    if (!editions.contains(instance.loaderVersion)) { qWarning() << "OptiFine edition missing from catalog"; return false; }
+    QEventLoop loop;
+    bool done = false, success = false;
+    QObject::connect(&installer, &OptiFineInstaller::finished, &loop,
+        [&](bool ok, const QString& key, const QString& detail) {
+            done = true; success = ok;
+            if (!ok) qWarning() << key << detail;
+            loop.quit();
+        });
+    installer.install(instance, source, instanceDir);
+    if (!done) { QTimer::singleShot(180000, &loop, &QEventLoop::quit); loop.exec(); }
+    if (!done || !success) return false;
+    const QString natives = root + "/natives";
+    if (!QDir().mkpath(natives)) return false;
+    const auto plan = Game::prepare(instance, source, instanceDir, "PlayerOne", natives, false);
+    if (!plan.error.isEmpty()) qWarning() << plan.error << plan.detail;
+    return plan.error.isEmpty() && plan.arguments.contains("optifine.OptiFineTweaker");
+}
 bool skinPackTest(const QString& root) {
     const QString source = root + "/source";
     const QString jar = source + "/versions/test/test.jar";
@@ -259,6 +308,9 @@ int main(int argc, char** argv) {
                == QStringList{"1.20.1-47.4"}, "Forge filtering failed")) return 1;
     if (!check(Catalog::loaderVersions("NeoForge", "1.21.1", "<metadata><version>21.0.1</version><version>21.1.10</version></metadata>")
                == QStringList{"21.1.10"}, "NeoForge filtering failed")) return 1;
+    if (!check(Catalog::loaderVersions("OptiFine", "1.21.1",
+        R"(<a href="adloadx?f=OptiFine_1.21.1_HD_U_J1.jar">a</a><a href="adloadx?f=preview_OptiFine_1.21.1_HD_U_J2_pre1.jar">b</a><a href="adloadx?f=OptiFine_1.20.1_HD_U_I1.jar">c</a>)")
+        == QStringList{"HD_U_J1", "HD_U_J2_pre1"}, "OptiFine filtering failed")) return 1;
     if (!check(QDateTime::fromString("2024-08-03T11:22:33.123456Z", Qt::ISODate).isValid(),
                "Modrinth publication timestamp could not be parsed")) return 1;
     if (!check(Game::offlineUuid("Notch") == "b50ad385829d3141a2167e7d7539ba7f", "Offline UUID mismatch")) return 1;
@@ -268,6 +320,15 @@ int main(int argc, char** argv) {
     QTemporaryDir temp(QDir::current().filePath("launcher-test-XXXXXX"));
     if (!check(temp.isValid(), "Cannot create test directory")) return 1;
     if (!check(gamePlanTest(temp.filePath("game")), "Local game launch plan failed")) return 1;
+    if (!check(optifinePlanTest(temp.filePath("optifine")), "OptiFine launch plan failed")) return 1;
+    if (!check(OptiFineInstaller::installerFilename("1.21.4", "HD_U_J4_pre2") == "preview_OptiFine_1.21.4_HD_U_J4_pre2.jar" &&
+               OptiFineInstaller::installerFilename("../bad", "edition").isEmpty(), "OptiFine filename failed")) return 1;
+    const auto mirror = OptiFineInstaller::mirrorDownload(
+        R"(<a href="downloadx?f=OptiFine_1.21.1_HD_U_J1.jar&amp;x=abc">Download</a>)",
+        "OptiFine_1.21.1_HD_U_J1.jar");
+    if (!check(mirror.host() == "optifine.net" && mirror.path() == "/downloadx", "OptiFine mirror parsing failed")) return 1;
+    if (qEnvironmentVariableIsSet("AI_LAUNCHER_OPTIFINE_GAME") &&
+        !check(liveOptifine(temp.filePath("live-optifine")), "Official OptiFine installation failed")) return 1;
     if (!check(skinPackTest(temp.filePath("skin")), "Skin resource pack creation failed")) return 1;
     if (qEnvironmentVariableIsSet("AI_LAUNCHER_LOCAL_GAME") &&
         !check(localGameTest(temp.path()), "Installed game preparation failed")) return 1;

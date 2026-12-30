@@ -174,5 +174,10 @@
   "resourcePackInstalled": "Resource pack installed",
   "resourcePackReady": "The pack was saved in this instance’s resourcepacks folder. Enable it in Minecraft’s Resource Packs menu.",
   "removeResourcePack": "Delete the resource pack “%1” from this instance?",
-  "contentNeedsInstance": "Create an instance to install projects."
+  "contentNeedsInstance": "Create an instance to install projects.",
+  "optifineInstalling": "Downloading and installing OptiFine…",
+  "optifineVersionInvalid": "Select a valid OptiFine edition for this Minecraft version.",
+  "optifineBaseMissing": "Install the matching vanilla Minecraft version in the Minecraft folder selected in Settings first.",
+  "optifineDownloadFailed": "Could not download OptiFine from its official mirror. Check your connection or try another edition.",
+  "optifineInstallFailed": "OptiFine could not be installed. Check the Java path and available disk space."
 }

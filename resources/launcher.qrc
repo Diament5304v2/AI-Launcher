@@ -3,5 +3,6 @@
     <file>logo.svg</file>
     <file alias="i18n/en.json">../translations/en.json</file>
     <file alias="i18n/pl.json">../translations/pl.json</file>
+    <file alias="optifine/OptiFineInstallBridge.class">optifine/OptiFineInstallBridge.class</file>
   </qresource>
 </RCC>

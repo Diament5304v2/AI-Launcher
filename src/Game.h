@@ -8,6 +8,7 @@ struct GamePlan {
 };
 namespace Game {
 QString defaultMinecraftDirectory();
+QString javaExecutable(const Instance& instance, const QString& sourceDirectory);
 QString offlineUuid(const QString& username);
 QString createSkinPack(const QString& sourceDirectory, const QString& minecraft,
                        const QString& skinPath, const QString& instanceDirectory);
