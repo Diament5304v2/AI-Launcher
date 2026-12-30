@@ -65,7 +65,7 @@ cmake --build build --parallel
 
 Download the Windows installer (`AI-Launcher-Setup.exe`), portable ZIP, macOS DMG, or Ubuntu DEB from the repository's **Releases** page when a release is published. Extract the Windows ZIP before running the executable.
 
-The Windows installer installs for the current user and provides an uninstaller. It leaves the Documents data folder intact. To build it locally, deploy the application and Qt runtime to `dist/windows`, then run `scripts/make-installer.ps1 -Compiler "C:/Program Files (x86)/NSIS/makensis.exe"` with NSIS installed.
+The Windows installer uses a Polish or English wizard with a default installation location. It installs for the current user, offers to launch the app on completion, and provides an uninstaller. It leaves the Documents data folder intact. To build it locally, deploy the application and Qt runtime to `dist/windows`, then run `scripts/make-installer.ps1 -Compiler "C:/Program Files (x86)/NSIS/makensis.exe"` with NSIS installed.
 
 The release workflow builds on tags matching `v*.*.*`. It can also be started manually with an existing version tag. The Windows archive includes the Qt runtime, macOS uses a deployed app bundle, and Ubuntu packages the application as a DEB.
 
