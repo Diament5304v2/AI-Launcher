@@ -131,7 +131,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake g++ qt6-base-dev qt6-svg-dev qt6-qpa-plugins qt6-svg-plugins dpkg-dev
+          sudo apt-get install -y cmake g++ qt6-base-dev qt6-svg-dev qt6-qpa-plugins dpkg-dev
       - name: Build, test and package
         env:
           LAUNCHER_TEST_PREVIEW_DIR: ${{ github.workspace }}/screenshots

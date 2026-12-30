@@ -80,7 +80,7 @@ open "build/AI Launcher.app"
 
 ```bash
 sudo apt-get update
-sudo apt-get install cmake g++ qt6-base-dev qt6-svg-dev qt6-qpa-plugins qt6-svg-plugins dpkg-dev
+sudo apt-get install cmake g++ qt6-base-dev qt6-svg-dev qt6-qpa-plugins dpkg-dev
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
 ./build/ai-launcher

@@ -113,7 +113,8 @@ if(UNIX AND NOT APPLE)
     set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "AI Launcher for Minecraft")
     set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
     # Plugins are loaded at run time, so shlibdeps cannot detect them. Java 25 runs Minecraft 26.x.
-    set(CPACK_DEBIAN_PACKAGE_DEPENDS "qt6-qpa-plugins, qt6-svg-plugins, ca-certificates, openjdk-25-jre")
+    # Up to Qt 6.7 the SVG plugins are part of libqt6svg6; newer Ubuntu releases split them out.
+    set(CPACK_DEBIAN_PACKAGE_DEPENDS "qt6-qpa-plugins, qt6-svg-plugins | libqt6svg6 (<< 6.8), ca-certificates, openjdk-25-jre")
     set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "openjdk-21-jre, qt6-wayland")
     set(CPACK_DEBIAN_PACKAGE_SUGGESTS "openjdk-17-jre, openjdk-8-jre")
     set(CPACK_DEBIAN_PACKAGE_SECTION "games")
