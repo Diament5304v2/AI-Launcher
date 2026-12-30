@@ -8,6 +8,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QUrl>
+#include <QJsonDocument>
 #include <QXmlStreamReader>
 #include <algorithm>
 
@@ -44,6 +45,22 @@ QNetworkReply* Catalog::get(const QUrl& url, QObject* context, Reply callback, b
 QNetworkReply* Catalog::post(const QUrl& url, const QJsonObject& body, QObject* context, Reply callback) {
     const QByteArray payload = QJsonDocument(body).toJson(QJsonDocument::Compact);
     return send(url, &payload, context, std::move(callback), false);
+}
+QUrl Catalog::searchUrl(const QString& term, const QString& type, const QString& minecraft,
+                        const QString& loader, const QString& sort, int offset) {
+    QJsonArray facets;
+    facets.append(QJsonArray{QString("project_type:") + type});
+    if (type == "mod" && !minecraft.isEmpty()) {
+        facets.append(QJsonArray{QString("versions:") + minecraft});
+        if (!loader.isEmpty() && loader.compare("Vanilla", Qt::CaseInsensitive) != 0)
+            facets.append(QJsonArray{QString("categories:") + loader.toLower()});
+    }
+    QByteArray encoded("https://api.modrinth.com/v2/search?");
+    if (!term.isEmpty()) encoded += "query=" + QUrl::toPercentEncoding(term) + "&";
+    encoded += "facets=" + QUrl::toPercentEncoding(
+        QString::fromUtf8(QJsonDocument(facets).toJson(QJsonDocument::Compact)));
+    encoded += "&index=" + QUrl::toPercentEncoding(sort) + "&limit=12&offset=" + QByteArray::number(qMax(0, offset));
+    return QUrl::fromEncoded(encoded, QUrl::StrictMode);
 }
 QStringList Catalog::minecraftVersions(const QByteArray& data) {
     QStringList result;

@@ -5,6 +5,7 @@
 #include "Content.h"
 #include <QApplication>
 #include <QComboBox>
+#include <QCheckBox>
 #include <QCryptographicHash>
 #include <QCloseEvent>
 #include <QDialog>
@@ -42,7 +43,6 @@
 #include <QSvgRenderer>
 #include <QTimer>
 #include <QUrl>
-#include <QUrlQuery>
 #include <QUuid>
 #include <QVBoxLayout>
 #include <QFutureWatcher>
@@ -249,6 +249,12 @@ LauncherWindow::LauncherWindow(QWidget* parent, const QString& dataRoot) : QMain
     catalog = new Catalog(QDir(store.root()).filePath("cache/network"), this);
     updater = new Updater(catalog, QDir(store.root()).filePath("cache"), this);
     content = new Content(catalog, QDir(store.root()).filePath("cache"), this);
+    browserTimer = new QTimer(this);
+    browserTimer->setSingleShot(true);
+    browserTimer->setInterval(350);
+    connect(browserTimer, &QTimer::timeout, this, [this] {
+        if (page == "mods" && browserOpen) { browserOffset = 0; searchBrowser(); }
+    });
     connect(content, &Content::progress, this, [this](int done, int total) {
         if (auto* bar = findChild<QProgressBar*>("contentProgress")) {
             bar->setRange(0, total);
@@ -392,8 +398,10 @@ void LauncherWindow::rebuild() {
 }
 void LauncherWindow::navigate(const QString& destination) {
     if (page == destination) return;
+    browserTimer->stop();
     page = destination;
     rebuild();
+    if (page == "mods" && browserOpen) searchBrowser();
 }
 void LauncherWindow::closeEvent(QCloseEvent* event) {
     if (gamePreparing || gameProcess) {
@@ -537,8 +545,9 @@ void LauncherWindow::showMods() {
         connect(button, &QPushButton::clicked, this, [this, browse] {
             if (browserOpen == browse) return;
             browserOpen = browse;
-            if (browse && !browserLoaded) searchBrowser();
-            else rebuild();
+            browserTimer->stop();
+            rebuild();
+            if (browse) searchBrowser();
         });
         tabs->addWidget(button);
     }
@@ -1199,40 +1208,34 @@ void LauncherWindow::removeInstance(const Instance& instance) {
 }
 
 void LauncherWindow::searchBrowser() {
+    browserTimer->stop();
     bool selected = false;
     for (const auto& instance : store.instances()) if (instance.id == modInstance) selected = true;
     if (!selected) modInstance = store.instances().isEmpty() ? QString() : store.instances().first().id;
-    browserLoaded = true;
     browserLoading = true;
     browserError.clear();
     const int generation = ++browserGeneration;
-    QJsonArray facets{QJsonArray{QString("project_type:") + browserType}};
-    if (browserType == "mod") {
+    QString minecraft, loader;
+    if (browserType == "mod" && browserCompatible) {
         for (const auto& instance : store.instances()) {
             if (instance.id != modInstance) continue;
-            facets.append(QJsonArray{QString("versions:") + instance.minecraft});
-            if (instance.loader != "Vanilla")
-                facets.append(QJsonArray{QString("categories:") + instance.loader.toLower()});
+            if (instance.loader != "Vanilla") { minecraft = instance.minecraft; loader = instance.loader; }
             break;
         }
     }
-    QUrl url("https://api.modrinth.com/v2/search");
-    QUrlQuery query;
-    query.addQueryItem("query", browserQuery);
-    query.addQueryItem("facets", QString::fromUtf8(QJsonDocument(facets).toJson(QJsonDocument::Compact)));
-    query.addQueryItem("index", browserSort);
-    query.addQueryItem("limit", "12");
-    query.addQueryItem("offset", QString::number(browserOffset));
-    url.setQuery(query);
-    if (page == "mods") rebuild();
-    catalog->get(url, this, [this, generation](const QByteArray& data, int, const QString& error) {
+    const QUrl url = Catalog::searchUrl(browserQuery.trimmed(), browserType, minecraft, loader, browserSort, browserOffset);
+    if (page == "mods" && browserOpen) renderBrowserResults();
+    catalog->get(url, this, [this, generation](const QByteArray& data, int status, const QString& error) {
         if (generation != browserGeneration) return;
         browserLoading = false;
         const auto result = QJsonDocument::fromJson(data).object();
-        browserError = error.isEmpty() && result.contains("hits") ? QString() : t("browserFailed");
+        if (status == 429) browserError = t("browserRateLimited");
+        else if (status >= 400) browserError = t("browserHttpError").arg(status);
+        else if (!error.isEmpty()) browserError = t("browserNetworkError") + "\n" + error;
+        else if (!result.value("hits").isArray()) browserError = t("browserFailed");
         browserHits = result.value("hits").toArray();
         browserTotal = result.value("total_hits").toInt();
-        if (page == "mods" && browserOpen) rebuild();
+        if (page == "mods" && browserOpen) renderBrowserResults();
     });
 }
 
@@ -1247,14 +1250,12 @@ void LauncherWindow::showBrowser() {
     types->setCurrentIndex(types->findData(browserType));
     controls->addWidget(types);
     connect(types, &QComboBox::currentIndexChanged, this, [this, types](int index) {
-        browserType = types->itemData(index).toString(); browserOffset = 0; searchBrowser();
+        browserType = types->itemData(index).toString(); browserOffset = 0; rebuild(); searchBrowser();
     });
-    bool canInstall = false;
     if (browserType == "mod") {
         auto* selection = new QComboBox;
         for (const auto& instance : store.instances()) {
             selection->addItem(instance.name + " · " + instance.minecraft + " · " + instance.loader, instance.id);
-            if (instance.id == modInstance && instance.loader != "Vanilla") canInstall = true;
         }
         selection->setPlaceholderText(t("modsNeedInstance"));
         selection->setCurrentIndex(selection->findData(modInstance));
@@ -1263,11 +1264,19 @@ void LauncherWindow::showBrowser() {
             modInstance = selection->itemData(index).toString(); browserOffset = 0;
             resetModChecks(); searchBrowser();
         });
+        auto* compatible = new QCheckBox(t("browserCompatible"));
+        compatible->setChecked(browserCompatible);
+        controls->addWidget(compatible);
+        connect(compatible, &QCheckBox::toggled, this, [this](bool checked) {
+            browserCompatible = checked; browserOffset = 0; searchBrowser();
+        });
     }
     auto* search = new QLineEdit(browserQuery);
     search->setPlaceholderText(t("searchModrinth"));
     controls->addWidget(search);
-    connect(search, &QLineEdit::textChanged, this, [this](const QString& value) { browserQuery = value; });
+    connect(search, &QLineEdit::textChanged, this, [this](const QString& value) {
+        browserQuery = value; browserTimer->start();
+    });
     connect(search, &QLineEdit::returnPressed, this, [this] { browserOffset = 0; searchBrowser(); });
     auto* row = new QHBoxLayout;
     auto* sort = new QComboBox;
@@ -1284,15 +1293,48 @@ void LauncherWindow::showBrowser() {
     row->addWidget(sort); row->addWidget(submit); row->addStretch();
     controls->addLayout(row);
     body->addWidget(card);
+    auto* results = new QWidget;
+    browserResultsWidget = results;
+    auto* resultsLayout = new QVBoxLayout(results);
+    resultsLayout->setContentsMargins(0, 0, 0, 0);
+    resultsLayout->setSpacing(16);
+    body->addWidget(results);
+    renderBrowserResults();
+}
+
+void LauncherWindow::renderBrowserResults() {
+    if (!browserResultsWidget) return;
+    auto* results = qobject_cast<QVBoxLayout*>(browserResultsWidget->layout());
+    if (!results) return;
+    auto clear = [](auto&& self, QLayout* layout) -> void {
+        while (auto* item = layout->takeAt(0)) {
+            if (auto* widget = item->widget()) widget->deleteLater();
+            if (auto* child = item->layout()) { self(self, child); delete child; }
+            else delete item;
+        }
+    };
+    clear(clear, results);
+    bool canInstall = false;
+    for (const auto& instance : store.instances())
+        if (instance.id == modInstance && instance.loader != "Vanilla") canInstall = true;
     if (content->busy()) {
         auto* bar = new QProgressBar;
         bar->setObjectName("contentProgress");
         bar->setRange(0, content->total()); bar->setValue(content->completed());
-        body->addWidget(label(t("contentInstalling"), "muted")); body->addWidget(bar);
+        results->addWidget(label(t("contentInstalling"), "muted")); results->addWidget(bar);
     }
-    if (browserLoading) { body->addWidget(label(t("browserLoading"), "muted")); return; }
-    if (!browserError.isEmpty()) { body->addWidget(label(browserError, "muted")); return; }
-    if (browserHits.isEmpty()) body->addWidget(label(t("browserEmpty"), "muted"));
+    if (browserLoading) { results->addWidget(label(t("browserLoading"), "muted")); return; }
+    if (!browserError.isEmpty()) {
+        results->addWidget(label(browserError, "muted"));
+        auto* retry = new QPushButton(t("browserRetry"));
+        connect(retry, &QPushButton::clicked, this, [this] { searchBrowser(); });
+        results->addWidget(retry, 0, Qt::AlignLeft);
+        return;
+    }
+    if (browserHits.isEmpty()) {
+        results->addWidget(label(t("browserEmpty"), "muted"));
+        if (browserType == "mod" && browserCompatible) results->addWidget(label(t("browserEmptyFiltered"), "muted"));
+    }
     for (const auto& value : browserHits) {
         const auto hit = value.toObject();
         auto* result = panel();
@@ -1323,7 +1365,7 @@ void LauncherWindow::showBrowser() {
         install->setEnabled(!content->busy() && (browserType == "modpack" || canInstall));
         connect(install, &QPushButton::clicked, this, [this, hit] { installBrowserProject(hit); });
         layout->addWidget(install, 0, Qt::AlignLeft);
-        body->addWidget(result);
+        results->addWidget(result);
     }
     auto* pages = new QHBoxLayout;
     auto* previous = new QPushButton(t("previousPage"));
@@ -1331,7 +1373,7 @@ void LauncherWindow::showBrowser() {
     previous->setEnabled(browserOffset > 0); next->setEnabled(browserOffset + 12 < browserTotal);
     connect(previous, &QPushButton::clicked, this, [this] { browserOffset = qMax(0, browserOffset - 12); searchBrowser(); });
     connect(next, &QPushButton::clicked, this, [this] { browserOffset += 12; searchBrowser(); });
-    pages->addWidget(previous); pages->addWidget(next); pages->addStretch(); body->addLayout(pages);
+    pages->addWidget(previous); pages->addWidget(next); pages->addStretch(); results->addLayout(pages);
 }
 
 void LauncherWindow::installBrowserProject(const QJsonObject& project) {

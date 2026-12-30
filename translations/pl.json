@@ -162,5 +162,11 @@
   "installSkinPack": "Zainstaluj paczkę skina",
   "replaceSkinPack": "Zastąpić istniejącą paczkę skina AI Launcher w tej instancji?",
   "skinPackInstalled": "Utworzono paczkę skina",
-  "skinPackReady": "Paczka jest w folderze resourcepacks instancji. Włącz AI-Launcher-Skin w menu paczek zasobów Minecrafta. Zmienia lokalne domyślne skiny i nie zmienia profilu Microsoft."
+  "skinPackReady": "Paczka jest w folderze resourcepacks instancji. Włącz AI-Launcher-Skin w menu paczek zasobów Minecrafta. Zmienia lokalne domyślne skiny i nie zmienia profilu Microsoft.",
+  "browserCompatible": "Pokazuj tylko mody zgodne z wybraną instancją",
+  "browserEmptyFiltered": "Wyłącz filtr zgodności, aby przeszukać wszystkie wersje.",
+  "browserRateLimited": "Modrinth otrzymał zbyt wiele zapytań. Poczekaj chwilę i spróbuj ponownie.",
+  "browserHttpError": "Modrinth zwrócił HTTP %1. Spróbuj ponownie później.",
+  "browserNetworkError": "Nie udało się połączyć z Modrinth. Sprawdź połączenie internetowe.",
+  "browserRetry": "Spróbuj ponownie"
 }

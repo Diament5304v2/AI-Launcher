@@ -8,6 +8,7 @@
 #include <QVector>
 #include <QStringList>
 #include <QTemporaryDir>
+#include <QPointer>
 #include <memory>
 
 class QVBoxLayout;
@@ -17,6 +18,7 @@ class Updater;
 class Content;
 class QProcess;
 class QCloseEvent;
+class QTimer;
 
 struct Instance {
     QString id, name, minecraft, loader, loaderVersion, javaPath;
@@ -82,7 +84,10 @@ private:
     bool checkingMods = false;
     QHash<QString, QJsonObject> modUpdates;
     QSet<QString> checkedMods;
-    bool browserOpen = false, browserLoaded = false, browserLoading = false, packSaved = false;
+    bool browserOpen = false, browserLoading = false, packSaved = false;
+    bool browserCompatible = true;
+    QTimer* browserTimer = nullptr;
+    QPointer<QWidget> browserResultsWidget;
     QString browserQuery, browserType = "mod", browserSort = "relevance", browserError;
     int browserOffset = 0, browserTotal = 0, browserGeneration = 0;
     QJsonArray browserHits;
@@ -91,6 +96,7 @@ private:
     void showInstances();
     void showMods();
     void showBrowser();
+    void renderBrowserResults();
     void searchBrowser();
     void installBrowserProject(const QJsonObject& project);
     void installOptiFine();

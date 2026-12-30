@@ -20,6 +20,8 @@ public:
     static QStringList loaderVersions(const QString& loader, const QString& minecraft, const QByteArray& data);
     static QStringList loaderUrls(const QString& loader, const QString& minecraft);
     static QString modFileId(const QString& path);
+    static QUrl searchUrl(const QString& term, const QString& type, const QString& minecraft,
+                          const QString& loader, const QString& sort, int offset);
 private:
     QNetworkAccessManager* manager;
     QNetworkReply* send(const QUrl& url, const QByteArray* payload, QObject* context, Reply callback, bool cache);

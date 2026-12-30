@@ -162,5 +162,11 @@
   "installSkinPack": "Install skin resource pack",
   "replaceSkinPack": "Replace the existing AI Launcher skin resource pack in this instance?",
   "skinPackInstalled": "Skin resource pack created",
-  "skinPackReady": "The pack is in the instance’s resourcepacks folder. Enable AI-Launcher-Skin in Minecraft’s Resource Packs menu. It replaces default skins locally and does not change your Microsoft profile."
+  "skinPackReady": "The pack is in the instance’s resourcepacks folder. Enable AI-Launcher-Skin in Minecraft’s Resource Packs menu. It replaces default skins locally and does not change your Microsoft profile.",
+  "browserCompatible": "Only show mods compatible with the selected instance",
+  "browserEmptyFiltered": "Try turning off the compatibility filter to search all versions.",
+  "browserRateLimited": "Modrinth is receiving too many requests. Wait a moment and retry.",
+  "browserHttpError": "Modrinth returned HTTP %1. Try again later.",
+  "browserNetworkError": "Could not connect to Modrinth. Check your internet connection.",
+  "browserRetry": "Retry"
 }

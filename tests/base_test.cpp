@@ -14,12 +14,14 @@
 #include <QJsonArray>
 #include <QImage>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QSet>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QNetworkReply>
 #include <QUrl>
+#include <QUrlQuery>
 #include <miniz.h>
 #include <QDebug>
 
@@ -36,6 +38,34 @@ QJsonObject dictionary(const QString& language) {
 bool hasButton(LauncherWindow& window, const QString& text) {
     for (auto* button : window.findChildren<QPushButton*>()) if (button->text() == text) return true;
     return false;
+}
+bool liveBrowserUi(const QString& root) {
+    LauncherWindow window(nullptr, root);
+    window.show();
+    for (auto* button : window.findChildren<QPushButton*>()) {
+        if (button->text() == "Mods · Modrinth") { button->click(); break; }
+    }
+    QApplication::processEvents();
+    for (auto* button : window.findChildren<QPushButton*>()) {
+        if (button->text() == "Browse Modrinth") { button->click(); break; }
+    }
+    QApplication::processEvents();
+    QLineEdit* search = nullptr;
+    for (auto* edit : window.findChildren<QLineEdit*>())
+        if (edit->placeholderText() == "Search Modrinth") search = edit;
+    if (!search) return false;
+    search->setText("sodium");
+    QEventLoop loop;
+    QTimer poll;
+    bool found = false;
+    QObject::connect(&poll, &QTimer::timeout, &loop, [&] {
+        for (auto* text : window.findChildren<QLabel*>())
+            if (text->isVisible() && text->text() == "Sodium") { found = true; loop.quit(); return; }
+    });
+    poll.start(100);
+    QTimer::singleShot(30000, &loop, &QEventLoop::quit);
+    loop.exec();
+    return found && search->text() == "sodium";
 }
 QByteArray fetch(Catalog& catalog, const QUrl& url, const QJsonObject* body = nullptr) {
     QEventLoop loop;
@@ -55,6 +85,17 @@ QByteArray fetch(Catalog& catalog, const QUrl& url, const QJsonObject* body = nu
 }
 bool liveCatalog(const QString& cache) {
     Catalog catalog(cache);
+    for (const QString& term : {QString(), QString("sodium")}) {
+        const QUrl url = Catalog::searchUrl(term, "mod", "1.21.1", "Fabric", "relevance", 0);
+        const auto result = QJsonDocument::fromJson(fetch(catalog, url)).object();
+        if (result.value("hits").toArray().isEmpty()) {
+            qWarning() << "Search failed" << url.toEncoded() << result;
+            return false;
+        }
+    }
+    const auto packs = QJsonDocument::fromJson(fetch(catalog,
+        Catalog::searchUrl("fabulously optimized", "modpack", {}, {}, "downloads", 0))).object();
+    if (packs.value("hits").toArray().isEmpty()) return false;
     if (Catalog::minecraftVersions(fetch(catalog, QUrl("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"))).isEmpty()) return false;
     for (const QString& loader : {QString("Fabric"), QString("Forge"), QString("NeoForge")}) {
         const auto urls = Catalog::loaderUrls(loader, "1.21.1");
@@ -159,6 +200,12 @@ int main(int argc, char** argv) {
     if (QFile::exists(font)) QFontDatabase::addApplicationFont(font);
 #endif
     const auto en = dictionary("en"), pl = dictionary("pl");
+    const QString searchTerm = QString::fromUtf8("C++ & Żółw%");
+    const QUrlQuery searchQuery(Catalog::searchUrl(searchTerm, "mod", "1.21.1", "Fabric", "relevance", 0));
+    if (!check(searchQuery.queryItemValue("query", QUrl::FullyDecoded) == searchTerm, "Search text encoding failed")) return 1;
+    const auto facets = QJsonDocument::fromJson(searchQuery.queryItemValue("facets", QUrl::FullyDecoded).toUtf8()).array();
+    if (!check(facets.size() == 3 && facets.at(0).toArray().contains("project_type:mod") &&
+               facets.at(2).toArray().contains("categories:fabric"), "Search filters failed")) return 1;
     if (!check(!en.isEmpty() && en.keys() == pl.keys(), "Translation keys differ or resources are missing")) return 1;
     for (auto it = en.begin(); it != en.end(); ++it)
         if (!check(!it.value().toString().isEmpty() && !pl.value(it.key()).toString().isEmpty(), "Empty translation")) return 1;
@@ -186,6 +233,8 @@ int main(int argc, char** argv) {
         !check(privateUpdateTest(temp.filePath("updates"), qEnvironmentVariable("AI_LAUNCHER_GH")), "Private update check failed")) return 1;
     if (qEnvironmentVariableIsSet("AI_LAUNCHER_LIVE_TESTS") &&
         !check(liveCatalog(temp.filePath("network")), "Live catalog test failed")) return 1;
+    if (qEnvironmentVariableIsSet("AI_LAUNCHER_LIVE_TESTS") &&
+        !check(liveBrowserUi(temp.filePath("browser-ui")), "Live browser UI test failed")) return 1;
     const QString root = temp.filePath("data");
     {
         LauncherWindow window(nullptr, root);
