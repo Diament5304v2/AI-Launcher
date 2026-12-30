@@ -2,6 +2,8 @@
 
 A cross-platform Minecraft launcher foundation built with C++17 and Qt 6 Widgets.
 
+[Download Windows installer](https://github.com/Diament5304v2/AI-Launcher/releases/latest/download/AI-Launcher-Setup.exe) · [GitHub Releases](https://github.com/Diament5304v2/AI-Launcher/releases)
+
 ## Current scope
 
 The base includes a dark desktop interface, live English and Polish localization, persistent settings, an initially empty instance list, and local instance creation and editing. The navigation also includes the planned Modrinth and account areas, plus a session activity log.
@@ -63,7 +65,7 @@ cmake --build build --parallel
 
 ## Releases
 
-Download the Windows installer (`AI-Launcher-Setup.exe`), portable ZIP, macOS DMG, or Ubuntu DEB from the repository's **Releases** page when a release is published. Extract the Windows ZIP before running the executable.
+Download the Windows installer (`AI-Launcher-Setup.exe`), portable ZIP, macOS DMG, or Ubuntu DEB from [GitHub Releases](https://github.com/Diament5304v2/AI-Launcher/releases). Extract the Windows ZIP before running the executable.
 
 The Windows installer uses a Polish or English wizard with a default installation location. It installs for the current user, offers to launch the app on completion, and provides an uninstaller. It leaves the Documents data folder intact. To build it locally, deploy the application and Qt runtime to `dist/windows`, then run `scripts/make-installer.ps1 -Compiler "C:/Program Files (x86)/NSIS/makensis.exe"` with NSIS installed.
 
