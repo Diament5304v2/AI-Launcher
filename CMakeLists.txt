@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(AILauncher VERSION 0.2.0 LANGUAGES CXX)
+project(AILauncher VERSION 0.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -14,9 +14,18 @@ if(APPLE AND NOT TARGET WrapOpenGL::WrapOpenGL)
 endif()
 find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets Network Svg Concurrent)
 
+add_library(launcher_miniz STATIC
+    third_party/miniz/miniz.c third_party/miniz/miniz_tdef.c
+    third_party/miniz/miniz_tinfl.c third_party/miniz/miniz_zip.c)
+target_include_directories(launcher_miniz PUBLIC third_party/miniz)
+target_compile_definitions(launcher_miniz PRIVATE _CRT_SECURE_NO_WARNINGS)
+
+set(LAUNCHER_SOURCES src/Launcher.h src/Launcher.cpp src/Catalog.h src/Catalog.cpp
+    src/Game.h src/Game.cpp src/Updater.h src/Updater.cpp src/Content.h src/Content.cpp resources/launcher.qrc)
+
 qt_add_executable(AILauncher WIN32 MACOSX_BUNDLE
-    src/main.cpp src/Launcher.h src/Launcher.cpp src/Catalog.h src/Catalog.cpp resources/launcher.qrc)
-target_link_libraries(AILauncher PRIVATE Qt6::Widgets Qt6::Network Qt6::Svg Qt6::Concurrent)
+    src/main.cpp ${LAUNCHER_SOURCES})
+target_link_libraries(AILauncher PRIVATE Qt6::Widgets Qt6::Network Qt6::Svg Qt6::Concurrent launcher_miniz)
 target_compile_definitions(AILauncher PRIVATE APP_VERSION="${PROJECT_VERSION}")
 set_target_properties(AILauncher PROPERTIES
     OUTPUT_NAME "AI Launcher"
@@ -42,9 +51,9 @@ endif()
 install(TARGETS AILauncher BUNDLE DESTINATION . RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 include(CTest)
 if(BUILD_TESTING)
-    add_executable(launcher_base_test tests/base_test.cpp src/Launcher.h src/Launcher.cpp src/Catalog.h src/Catalog.cpp resources/launcher.qrc)
+    add_executable(launcher_base_test tests/base_test.cpp ${LAUNCHER_SOURCES})
     target_include_directories(launcher_base_test PRIVATE src)
-    target_link_libraries(launcher_base_test PRIVATE Qt6::Widgets Qt6::Network Qt6::Svg Qt6::Concurrent)
+    target_link_libraries(launcher_base_test PRIVATE Qt6::Widgets Qt6::Network Qt6::Svg Qt6::Concurrent launcher_miniz)
     target_compile_definitions(launcher_base_test PRIVATE APP_VERSION="${PROJECT_VERSION}")
     add_test(NAME launcher_base COMMAND launcher_base_test)
     set_tests_properties(launcher_base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

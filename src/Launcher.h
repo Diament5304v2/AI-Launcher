@@ -3,13 +3,20 @@
 #include <QJsonObject>
 #include <QMainWindow>
 #include <QHash>
+#include <QJsonArray>
 #include <QSet>
 #include <QVector>
 #include <QStringList>
+#include <QTemporaryDir>
+#include <memory>
 
 class QVBoxLayout;
 class QWidget;
 class Catalog;
+class Updater;
+class Content;
+class QProcess;
+class QCloseEvent;
 
 struct Instance {
     QString id, name, minecraft, loader, loaderVersion, javaPath;
@@ -23,6 +30,9 @@ public:
     QString language() const { return locale; }
     QStringList offlineAccounts() const { return accounts; }
     QString activeAccount() const { return active; }
+    QString minecraftDirectory() const { return minecraftRoot; }
+    QString githubCli() const { return ghPath; }
+    bool setPaths(const QString& minecraft, const QString& github, QString& error);
     bool setAccounts(const QStringList& names, const QString& selected, QString& error);
     const QVector<Instance>& instances() const { return profiles; }
     bool setLanguage(const QString& language, QString& error);
@@ -34,6 +44,7 @@ private:
     QString rootPath, locale = "en", startupError;
     QStringList accounts;
     QString active;
+    QString minecraftRoot, ghPath;
     QVector<Instance> profiles;
     bool configReadable = true, profilesReadable = true;
     bool writeConfig(QString& error) const;
@@ -51,9 +62,16 @@ private:
 class LauncherWindow : public QMainWindow {
 public:
     explicit LauncherWindow(QWidget* parent = nullptr, const QString& dataRoot = {});
+protected:
+    void closeEvent(QCloseEvent* event) override;
 private:
     LauncherStore store;
     Catalog* catalog;
+    Updater* updater;
+    Content* content;
+    QProcess* gameProcess = nullptr;
+    std::unique_ptr<QTemporaryDir> gameNatives;
+    bool gamePreparing = false;
     Translator trn;
     QString page = "instances";
     QVector<QPair<QString, QString>> logs;
@@ -64,13 +82,26 @@ private:
     bool checkingMods = false;
     QHash<QString, QJsonObject> modUpdates;
     QSet<QString> checkedMods;
+    bool browserOpen = false, browserLoaded = false, browserLoading = false, packSaved = false;
+    QString browserQuery, browserType = "mod", browserSort = "relevance", browserError;
+    int browserOffset = 0, browserTotal = 0, browserGeneration = 0;
+    QJsonArray browserHits;
     void rebuild();
     void navigate(const QString& destination);
     void showInstances();
     void showMods();
+    void showBrowser();
+    void searchBrowser();
+    void installBrowserProject(const QJsonObject& project);
+    void installOptiFine();
+    void setAccountSkin();
+    void installSkinPack();
     void showAccounts();
     void showLogs();
     void showSettings();
+    void refreshUpdaterWidgets();
+    void playGame(const Instance& instance);
+    void finishGame(QProcess* process);
     void resetModChecks();
     void importMods();
     void toggleMod(const QString& path);

@@ -10,9 +10,23 @@ The launcher includes a dark desktop interface, live English and Polish localiza
 
 Minecraft release versions and Fabric, Forge and NeoForge loader versions can be selected from dropdowns populated from their metadata services. Manual entry remains available when the services are offline.
 
-The Mods page imports local JAR files into the selected instance, enables or disables them, and checks Modrinth for compatible release updates. Updates can be applied individually or together. The check sends file identifiers to Modrinth. Mods not recognized by Modrinth cannot be updated automatically. Required dependencies are not installed automatically.
+The Mods page includes a Modrinth browser with search, sorting and pagination. Select a modded instance to install a compatible mod and its required dependencies. Modpacks are installed as new instances using the Modrinth pack index and client overrides. Downloads are checked against the hashes supplied by Modrinth. The browser skips standalone audio files in packs. Existing local JAR files can also be imported, enabled or disabled, and checked for compatible Modrinth updates. Updates can be applied individually or together.
 
-Offline usernames can be saved and selected locally. Microsoft premium sign-in is unavailable. Game installation and launching, loader installation, and Java detection are also not implemented yet. Removing an instance removes its entry from the list and keeps its data folder.
+The OptiFine action opens an official installer JAR selected from your computer using Java. Obtain the installer from [OptiFine](https://optifine.net/downloads). Accounts supports a local PNG skin and head preview for each offline username. For a 64×64 skin, choose **Install skin resource pack**, select an instance, and enable AI-Launcher-Skin in Minecraft’s Resource Packs menu. This requires a local modern Minecraft client with resource format 65 or newer. The pack replaces default skin textures locally, including those of other players using defaults. It does not change a Microsoft profile.
+
+Offline usernames can be saved and selected locally. Microsoft premium sign-in is unavailable. Removing an instance removes its entry from the list and keeps its data folder.
+
+## Playing
+
+Install the desired Minecraft version and loader in an existing Minecraft installation. In Settings, select its folder containing `versions`, `libraries`, and `assets`. Create an offline account, choose an instance matching the installed version and loader, then click **Play**. A Modrinth pack creates an instance with the version and loader from its manifest. Install that matching game and loader in the source folder before playing. The instance keeps its own mods and saves. Java is located from the instance setting, the local Minecraft runtime, or PATH. Set the Java executable in the instance if needed.
+
+Play uses existing local game files. The launcher does not download Minecraft or install loaders. Offline accounts do not provide access to servers requiring Microsoft authentication.
+
+## Launcher updates
+
+The launcher checks the latest GitHub release on startup. When a newer version is available, open Settings and choose **Download and open installer**. The Windows launcher exits after opening the installer.
+
+Public releases can be checked without GitHub CLI. An optional signed-in GitHub CLI can be configured in Settings for private repositories.
 
 ## Architecture
 
@@ -25,7 +39,7 @@ scripts/              Windows icon regeneration script
 .github/workflows/    Tagged and manual release builds
 ```
 
-Qt Widgets provides the UI, Qt JSON handles local data, and Qt Network is linked for the upcoming integration work. Qt SVG renders the logo and navigation icons. CMake manages the build.
+Qt Widgets provides the UI, Qt JSON handles local data, and Qt Network handles metadata and downloads. Qt SVG renders the logo and navigation icons. The bundled miniz library reads modpack archives. CMake manages the build.
 
 Data is stored under the platform's Documents directory in `AI Launcher`. The app creates `instances/` and `cache/` on first launch. Settings and profiles are saved as `config.json` and `instances.json`.
 
@@ -78,9 +92,9 @@ The release workflow builds on tags matching `v*.*.*`. It can also be started ma
 ## Implementation phases
 
 1. **Foundation** — application shell, local profiles, localization and branding.
-2. **Game installation** — game downloads, Java selection and loader installation for Vanilla, Fabric, Forge and NeoForge.
-3. **Modrinth** — expand installed-mod management with search and dependency handling.
-4. **Accounts and launching** — Microsoft account integration and game process management.
+2. **Modrinth** — search, mod and pack installation, dependency handling and updates.
+3. **Launching** — run existing local game installations with offline accounts.
+4. **Future work** — managed game and loader installation, Microsoft sign-in and in-game skin support.
 5. **Distribution** — exercise release packages on each platform and expand automated tests.
 
 Microsoft Client ID support belongs to the account integration phase. The current base does not read a Client ID or perform sign-in.

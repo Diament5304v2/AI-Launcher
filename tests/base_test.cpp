@@ -1,14 +1,18 @@
 #include "Launcher.h"
 #include "Catalog.h"
+#include "Game.h"
+#include "Updater.h"
 #include <QApplication>
 #include <QComboBox>
 #include <QDir>
 #include <QDateTime>
 #include <QEventLoop>
 #include <QFile>
+#include <QFileInfo>
 #include <QFontDatabase>
 #include <QJsonDocument>
 #include <QJsonArray>
+#include <QImage>
 #include <QLabel>
 #include <QPushButton>
 #include <QSet>
@@ -16,6 +20,7 @@
 #include <QTimer>
 #include <QNetworkReply>
 #include <QUrl>
+#include <miniz.h>
 #include <QDebug>
 
 namespace {
@@ -69,6 +74,81 @@ bool liveCatalog(const QString& cache) {
     const auto latest = QJsonDocument::fromJson(fetch(catalog, QUrl("https://api.modrinth.com/v2/version_files/update"), &update)).object();
     return found.contains(hash) && latest.contains(hash);
 }
+bool writeFile(const QString& path, const QByteArray& data) {
+    if (!QDir().mkpath(QFileInfo(path).absolutePath())) return false;
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(data) == data.size();
+}
+bool gamePlanTest(const QString& root) {
+    const QString source = QDir(root).filePath("minecraft");
+    const QString instance = QDir(root).filePath("instance");
+    const QString natives = QDir(root).filePath("natives");
+    if (!QDir().mkpath(instance) || !QDir().mkpath(natives)) return false;
+    if (!writeFile(source + "/versions/1.21.1/1.21.1.json",
+        R"({"id":"1.21.1","mainClass":"example.Main","type":"release","javaVersion":{"majorVersion":21},"arguments":{"jvm":["-cp","${classpath}"],"game":["--username","${auth_player_name}","--uuid","${auth_uuid}"]}})")) return false;
+    if (!writeFile(source + "/versions/1.21.1/1.21.1.jar", "fixture") ||
+        !writeFile(source + "/versions/fabric-test/fabric-test.json",
+        R"({"id":"fabric-test","inheritsFrom":"1.21.1","mainClass":"fabric.Main","libraries":[{"name":"net.fabricmc:fabric-loader:0.16.0"}]})") ||
+        !writeFile(source + "/libraries/net/fabricmc/fabric-loader/0.16.0/fabric-loader-0.16.0.jar", "fixture") ||
+        !writeFile(root + "/java", "fixture")) return false;
+    Instance profile;
+    profile.minecraft = "1.21.1"; profile.loader = "Fabric"; profile.loaderVersion = "0.16.0"; profile.javaPath = root + "/java";
+    const auto plan = Game::prepare(profile, source, instance, "PlayerOne", natives, false);
+    if (!plan.error.isEmpty() || !plan.arguments.contains("fabric.Main") || !plan.arguments.contains("PlayerOne")) return false;
+    profile.minecraft = "missing";
+    return Game::prepare(profile, source, instance, "PlayerOne", natives, false).error == "gameProfileMissing";
+}
+bool skinPackTest(const QString& root) {
+    const QString source = root + "/source";
+    const QString jar = source + "/versions/test/test.jar";
+    if (!QDir().mkpath(QFileInfo(jar).absolutePath())) return false;
+    mz_zip_archive writer{};
+    if (!mz_zip_writer_init_file(&writer, jar.toUtf8().constData(), 0)) return false;
+    const QByteArray version = R"({"pack_version":{"resource_major":75,"resource_minor":0}})";
+    const bool added = mz_zip_writer_add_mem(&writer, "version.json", version.constData(), size_t(version.size()), 0) &&
+        mz_zip_writer_add_mem(&writer, "assets/minecraft/textures/entity/player/wide/steve.png", "x", 1, 0);
+    const bool finalized = mz_zip_writer_finalize_archive(&writer);
+    mz_zip_writer_end(&writer);
+    if (!added || !finalized) return false;
+    const QString skin = root + "/skin.png";
+    QImage image(64, 64, QImage::Format_ARGB32);
+    image.fill(Qt::red);
+    if (!image.save(skin)) return false;
+    const QString instance = root + "/instance";
+    if (!Game::createSkinPack(source, "test", skin, instance).isEmpty()) return false;
+    const QByteArray zipPath = (instance + "/resourcepacks/AI-Launcher-Skin.zip").toUtf8();
+    mz_zip_archive reader{};
+    if (!mz_zip_reader_init_file(&reader, zipPath.constData(), 0)) return false;
+    const bool ok = mz_zip_reader_locate_file(&reader, "pack.mcmeta", nullptr, 0) >= 0 &&
+        mz_zip_reader_locate_file(&reader, "assets/minecraft/textures/entity/player/wide/steve.png", nullptr, 0) >= 0;
+    mz_zip_reader_end(&reader);
+    return ok;
+}
+bool localGameTest(const QString& root) {
+    const QString version = qEnvironmentVariable("AI_LAUNCHER_LOCAL_VERSION", "1.21.11");
+    const QString natives = QDir(root).filePath("local-natives");
+    if (!QDir().mkpath(natives)) return false;
+    Instance profile;
+    profile.minecraft = version;
+    profile.loader = "Vanilla";
+    profile.ramMb = 2048;
+    const auto plan = Game::prepare(profile, qEnvironmentVariable("AI_LAUNCHER_LOCAL_GAME"), root, "PlayerOne", natives);
+    if (!plan.error.isEmpty()) qWarning() << "Local game preparation failed" << plan.error << plan.detail;
+    return plan.error.isEmpty() && !plan.arguments.isEmpty();
+}
+bool privateUpdateTest(const QString& cache, const QString& gh) {
+    Catalog catalog(cache);
+    Updater updater(&catalog, cache);
+    QEventLoop loop;
+    QObject::connect(&updater, &Updater::changed, &loop, [&] {
+        if (updater.state() != Updater::Checking) loop.quit();
+    });
+    QTimer::singleShot(45000, &loop, &QEventLoop::quit);
+    updater.check(gh);
+    if (updater.state() == Updater::Checking) loop.exec();
+    if (updater.state() == Updater::Failed) qWarning() << "Update check failed" << updater.statusKey();
+    return updater.state() == Updater::Current || updater.state() == Updater::Available;
+}
 }
 
 int main(int argc, char** argv) {
@@ -92,9 +172,18 @@ int main(int argc, char** argv) {
                == QStringList{"21.1.10"}, "NeoForge filtering failed")) return 1;
     if (!check(QDateTime::fromString("2024-08-03T11:22:33.123456Z", Qt::ISODate).isValid(),
                "Modrinth publication timestamp could not be parsed")) return 1;
+    if (!check(Game::offlineUuid("Notch") == "b50ad385829d3141a2167e7d7539ba7f", "Offline UUID mismatch")) return 1;
+    if (!check(Updater::isNewer("v0.3.0", "0.2.0") && !Updater::isNewer("v0.2.0", "0.3.0") &&
+               !Updater::isNewer("invalid", "0.3.0"), "Release comparison failed")) return 1;
 
     QTemporaryDir temp(QDir::current().filePath("launcher-test-XXXXXX"));
     if (!check(temp.isValid(), "Cannot create test directory")) return 1;
+    if (!check(gamePlanTest(temp.filePath("game")), "Local game launch plan failed")) return 1;
+    if (!check(skinPackTest(temp.filePath("skin")), "Skin resource pack creation failed")) return 1;
+    if (qEnvironmentVariableIsSet("AI_LAUNCHER_LOCAL_GAME") &&
+        !check(localGameTest(temp.path()), "Installed game preparation failed")) return 1;
+    if (qEnvironmentVariableIsSet("AI_LAUNCHER_GH") &&
+        !check(privateUpdateTest(temp.filePath("updates"), qEnvironmentVariable("AI_LAUNCHER_GH")), "Private update check failed")) return 1;
     if (qEnvironmentVariableIsSet("AI_LAUNCHER_LIVE_TESTS") &&
         !check(liveCatalog(temp.filePath("network")), "Live catalog test failed")) return 1;
     const QString root = temp.filePath("data");
