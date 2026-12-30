@@ -1,14 +1,21 @@
 #include "Launcher.h"
+#include "Catalog.h"
 #include <QApplication>
 #include <QComboBox>
 #include <QDir>
+#include <QDateTime>
+#include <QEventLoop>
 #include <QFile>
 #include <QFontDatabase>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QLabel>
 #include <QPushButton>
 #include <QSet>
 #include <QTemporaryDir>
+#include <QTimer>
+#include <QNetworkReply>
+#include <QUrl>
 #include <QDebug>
 
 namespace {
@@ -25,6 +32,43 @@ bool hasButton(LauncherWindow& window, const QString& text) {
     for (auto* button : window.findChildren<QPushButton*>()) if (button->text() == text) return true;
     return false;
 }
+QByteArray fetch(Catalog& catalog, const QUrl& url, const QJsonObject* body = nullptr) {
+    QEventLoop loop;
+    QByteArray result;
+    bool finished = false;
+    const auto callback = [&](const QByteArray& data, int status, const QString& error) {
+        finished = true;
+        if (error.isEmpty() && status >= 200 && status < 300) result = data;
+        else qWarning() << "Catalog request failed" << url << status << error;
+        loop.quit();
+    };
+    auto* reply = body ? catalog.post(url, *body, &loop, callback) : catalog.get(url, &loop, callback);
+    QTimer::singleShot(30000, &loop, &QEventLoop::quit);
+    loop.exec();
+    if (!finished) { reply->abort(); qWarning() << "Catalog request timed out" << url; }
+    return result;
+}
+bool liveCatalog(const QString& cache) {
+    Catalog catalog(cache);
+    if (Catalog::minecraftVersions(fetch(catalog, QUrl("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"))).isEmpty()) return false;
+    for (const QString& loader : {QString("Fabric"), QString("Forge"), QString("NeoForge")}) {
+        const auto urls = Catalog::loaderUrls(loader, "1.21.1");
+        if (urls.isEmpty() || Catalog::loaderVersions(loader, "1.21.1", fetch(catalog, QUrl(urls.first()))).isEmpty()) return false;
+    }
+    const auto versions = QJsonDocument::fromJson(fetch(catalog,
+        QUrl("https://api.modrinth.com/v2/project/sodium/version?game_versions=%5B%221.21.1%22%5D&loaders=%5B%22fabric%22%5D"))).array();
+    if (versions.isEmpty()) return false;
+    const auto files = versions.first().toObject().value("files").toArray();
+    if (files.isEmpty()) return false;
+    const QString hash = files.first().toObject().value("hashes").toObject().value("sha1").toString();
+    if (hash.isEmpty()) return false;
+    const QJsonObject lookup{{"hashes", QJsonArray{hash}}, {"algorithm", "sha1"}};
+    const auto found = QJsonDocument::fromJson(fetch(catalog, QUrl("https://api.modrinth.com/v2/version_files"), &lookup)).object();
+    const QJsonObject update{{"hashes", QJsonArray{hash}}, {"algorithm", "sha1"},
+        {"loaders", QJsonArray{"fabric"}}, {"game_versions", QJsonArray{"1.21.1"}}, {"version_types", QJsonArray{"release"}}};
+    const auto latest = QJsonDocument::fromJson(fetch(catalog, QUrl("https://api.modrinth.com/v2/version_files/update"), &update)).object();
+    return found.contains(hash) && latest.contains(hash);
+}
 }
 
 int main(int argc, char** argv) {
@@ -38,9 +82,21 @@ int main(int argc, char** argv) {
     if (!check(!en.isEmpty() && en.keys() == pl.keys(), "Translation keys differ or resources are missing")) return 1;
     for (auto it = en.begin(); it != en.end(); ++it)
         if (!check(!it.value().toString().isEmpty() && !pl.value(it.key()).toString().isEmpty(), "Empty translation")) return 1;
+    if (!check(Catalog::minecraftVersions(R"({"versions":[{"id":"1.21.1","type":"release"},{"id":"snapshot","type":"snapshot"}]})")
+               == QStringList{"1.21.1"}, "Release filtering failed")) return 1;
+    if (!check(Catalog::loaderVersions("Fabric", "1.21.1", R"([{"loader":{"version":"0.16.0","stable":true}},{"loader":{"version":"dev","stable":false}}])")
+               == QStringList{"0.16.0"}, "Fabric filtering failed")) return 1;
+    if (!check(Catalog::loaderVersions("Forge", "1.20.1", "<metadata><version>1.19.4-45.0</version><version>1.20.1-47.4</version></metadata>")
+               == QStringList{"1.20.1-47.4"}, "Forge filtering failed")) return 1;
+    if (!check(Catalog::loaderVersions("NeoForge", "1.21.1", "<metadata><version>21.0.1</version><version>21.1.10</version></metadata>")
+               == QStringList{"21.1.10"}, "NeoForge filtering failed")) return 1;
+    if (!check(QDateTime::fromString("2024-08-03T11:22:33.123456Z", Qt::ISODate).isValid(),
+               "Modrinth publication timestamp could not be parsed")) return 1;
 
     QTemporaryDir temp(QDir::current().filePath("launcher-test-XXXXXX"));
     if (!check(temp.isValid(), "Cannot create test directory")) return 1;
+    if (qEnvironmentVariableIsSet("AI_LAUNCHER_LIVE_TESTS") &&
+        !check(liveCatalog(temp.filePath("network")), "Live catalog test failed")) return 1;
     const QString root = temp.filePath("data");
     {
         LauncherWindow window(nullptr, root);
@@ -60,12 +116,17 @@ int main(int argc, char** argv) {
     }
     LauncherStore store(root);
     if (!check(store.language() == "pl" && store.instances().isEmpty(), "Settings or empty profiles did not persist")) return 1;
+    QString error;
+    if (!check(store.setAccounts({"PlayerOne", "PlayerTwo"}, "PlayerTwo", error), "Could not save offline accounts")) return 1;
+    if (!check(store.setLanguage("en", error), "Could not change language")) return 1;
+    LauncherStore accountsReloaded(root);
+    if (!check(accountsReloaded.offlineAccounts().size() == 2 && accountsReloaded.activeAccount() == "PlayerTwo",
+               "Offline accounts did not persist")) return 1;
     Instance item;
     item.name = "Test instance";
     item.minecraft = "1.21.1";
     item.loader = "Fabric";
     item.loaderVersion = "0.16.0";
-    QString error;
     if (!check(store.saveInstance(item, error), "Could not save instance")) return 1;
     LauncherStore reloaded(root);
     if (!check(reloaded.instances().size() == 1, "Instance did not persist")) return 1;

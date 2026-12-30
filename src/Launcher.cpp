@@ -1,4 +1,5 @@
 #include "Launcher.h"
+#include "Catalog.h"
 #include <QApplication>
 #include <QComboBox>
 #include <QDialog>
@@ -9,10 +10,12 @@
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QFrame>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMap>
@@ -20,6 +23,8 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
+#include <QProgressBar>
+#include <QSignalBlocker>
 #include <QSaveFile>
 #include <QScrollArea>
 #include <QSpinBox>
@@ -29,6 +34,12 @@
 #include <QUrl>
 #include <QUuid>
 #include <QVBoxLayout>
+#include <QFutureWatcher>
+#include <QNetworkReply>
+#include <QtConcurrent>
+#include <QDateTime>
+#include <QFileInfo>
+#include <QRegularExpression>
 
 namespace {
 QJsonObject readObject(const QString& path, QString& error) {
@@ -127,6 +138,12 @@ LauncherStore::LauncherStore(const QString& dataRoot) {
     if (!error.isEmpty()) { startupError = error; configReadable = false; }
     const QString saved = config.value("language").toString("en");
     if (saved == "en" || saved == "pl") locale = saved;
+    for (const auto& value : config.value("offlineAccounts").toArray()) {
+        const QString name = value.toString();
+        if (!name.isEmpty() && !accounts.contains(name, Qt::CaseInsensitive)) accounts.append(name);
+    }
+    active = config.value("activeAccount").toString();
+    if (!accounts.contains(active)) active = accounts.isEmpty() ? QString() : accounts.first();
     error.clear();
     const auto data = readObject(QDir(rootPath).filePath("instances.json"), error);
     if (!error.isEmpty()) { startupError = error; profilesReadable = false; }
@@ -148,7 +165,19 @@ QString LauncherStore::instancePath(const QString& id) const {
     return QDir(rootPath).filePath("instances/" + QUuid(id).toString(QUuid::WithoutBraces));
 }
 bool LauncherStore::writeConfig(QString& error) const {
-    return writeObject(QDir(rootPath).filePath("config.json"), {{"language", locale}}, error);
+    return writeObject(QDir(rootPath).filePath("config.json"),
+        {{"language", locale}, {"offlineAccounts", QJsonArray::fromStringList(accounts)}, {"activeAccount", active}}, error);
+}
+bool LauncherStore::setAccounts(const QStringList& names, const QString& selected, QString& error) {
+    if (!configReadable) { error = QDir(rootPath).filePath("config.json"); return false; }
+    const auto oldNames = accounts;
+    const auto oldActive = active;
+    accounts = names;
+    active = selected;
+    if (writeConfig(error)) return true;
+    accounts = oldNames;
+    active = oldActive;
+    return false;
 }
 bool LauncherStore::setLanguage(const QString& language, QString& error) {
     if (language != "en" && language != "pl") return false;
@@ -194,6 +223,7 @@ void Translator::setLanguage(const QString& language) {
 QString Translator::get(const QString& key) const { return strings.value(key).toString(key); }
 
 LauncherWindow::LauncherWindow(QWidget* parent, const QString& dataRoot) : QMainWindow(parent), store(dataRoot) {
+    catalog = new Catalog(QDir(store.root()).filePath("cache/network"), this);
     setWindowTitle("AI Launcher");
     resize(1120, 740);
     setMinimumSize(780, 540);
@@ -348,21 +378,329 @@ void LauncherWindow::showInstances() {
 }
 void LauncherWindow::showMods() {
     heading(t("mods"), t("modsSubtitle"));
+    const auto& instances = store.instances();
+    if (instances.isEmpty()) {
+        auto* create = new QPushButton(glyph("plus"), t("createInstance"));
+        connect(create, &QPushButton::clicked, this, [this] { editInstance(); });
+        body->addWidget(label(t("modsNeedInstance"), "muted"));
+        body->addWidget(create, 0, Qt::AlignLeft);
+        return;
+    }
+    bool found = false;
+    for (const auto& i : instances) if (i.id == modInstance) found = true;
+    if (!found) { modInstance = instances.first().id; resetModChecks(); }
     auto* card = panel();
-    auto* layout = new QVBoxLayout(card);
-    layout->setContentsMargins(20, 20, 20, 20);
-    layout->addWidget(label(t("modsComing"), "section"));
-    layout->addWidget(label(t("modsDescription"), "muted"));
+    auto* controls = new QVBoxLayout(card);
+    controls->setContentsMargins(18, 18, 18, 18);
+    controls->addWidget(label(t("instanceSelect"), "section"));
+    auto* selection = new QComboBox;
+    for (const auto& i : instances) selection->addItem(i.name + "  ·  " + i.minecraft + "  ·  " + i.loader, i.id);
+    selection->setCurrentIndex(selection->findData(modInstance));
+    selection->setEnabled(downloading.isEmpty());
+    connect(selection, &QComboBox::currentIndexChanged, this, [this, selection](int n) {
+        modInstance = selection->itemData(n).toString();
+        resetModChecks();
+        rebuild();
+    });
+    controls->addWidget(selection);
+    auto* actions = new QGridLayout;
+    auto* import = new QPushButton(glyph("plus"), t("importMods"));
+    auto* check = new QPushButton(t("checkMods"));
+    import->setEnabled(downloading.isEmpty());
+    check->setEnabled(downloading.isEmpty() && !checkingMods);
+    connect(import, &QPushButton::clicked, this, [this] { importMods(); });
+    connect(check, &QPushButton::clicked, this, [this] { checkMods(); });
+    actions->addWidget(import, 0, 0);
+    actions->addWidget(check, 0, 1);
+    if (!modUpdates.isEmpty()) {
+        auto* all = new QPushButton(t("updateAll"));
+        all->setObjectName("primary");
+        all->setEnabled(downloading.isEmpty() && !checkingMods);
+        connect(all, &QPushButton::clicked, this, [this] {
+            updateQueue = modUpdates.keys();
+            startNextUpdate();
+        });
+        actions->addWidget(all, 1, 0, 1, 2, Qt::AlignLeft);
+    }
+    actions->setColumnStretch(1, 1);
+    controls->addLayout(actions);
+    if (checkingMods) controls->addWidget(label(t("checkingMods"), "muted"));
+    if (!downloading.isEmpty()) {
+        controls->addWidget(label(t("downloadingMod"), "muted"));
+        auto* progress = new QProgressBar;
+        progress->setObjectName("modProgress");
+        progress->setRange(0, 100);
+        progress->setValue(downloadPercent);
+        controls->addWidget(progress);
+    }
     body->addWidget(card);
+    const auto files = QDir(modsDirectory()).entryInfoList({"*.jar", "*.jar.disabled"}, QDir::Files, QDir::Name | QDir::IgnoreCase);
+    if (files.isEmpty()) { body->addWidget(label(t("noMods"), "muted")); return; }
+    for (const auto& file : files) {
+        const QString path = file.absoluteFilePath();
+        const bool disabled = file.fileName().endsWith(".disabled", Qt::CaseInsensitive);
+        auto* row = panel();
+        auto* layout = new QVBoxLayout(row);
+        layout->setContentsMargins(16, 13, 16, 13);
+        layout->addWidget(label(file.fileName(), "section"));
+        QString status = t(disabled ? "modDisabled" : "modEnabled");
+        if (modUpdates.contains(path)) status += "  ·  " + t("updateAvailable").arg(modUpdates.value(path).value("version_number").toString());
+        else if (checkedMods.contains(path)) status += "  ·  " + t("modNoUpdate");
+        layout->addWidget(label(status, "muted"));
+        auto* buttons = new QHBoxLayout;
+        auto* toggle = new QPushButton(t(disabled ? "enableMod" : "disableMod"));
+        auto* remove = new QPushButton(glyph("trash"), t("remove"));
+        connect(toggle, &QPushButton::clicked, this, [this, path] { toggleMod(path); });
+        connect(remove, &QPushButton::clicked, this, [this, path] { deleteMod(path); });
+        toggle->setEnabled(downloading.isEmpty());
+        remove->setEnabled(downloading.isEmpty());
+        buttons->addWidget(toggle);
+        if (modUpdates.contains(path)) {
+            auto* update = new QPushButton(t("updateMod"));
+            update->setObjectName("primary");
+            update->setEnabled(downloading.isEmpty());
+            connect(update, &QPushButton::clicked, this, [this, path] { updateMod(path); });
+            buttons->addWidget(update);
+        }
+        buttons->addWidget(remove);
+        buttons->addStretch();
+        layout->addLayout(buttons);
+        body->addWidget(row);
+    }
+}
+QString LauncherWindow::modsDirectory() const {
+    if (modInstance.isEmpty()) return {};
+    return QDir(store.instancePath(modInstance)).filePath("mods");
+}
+void LauncherWindow::resetModChecks() {
+    ++modGeneration;
+    checkingMods = false;
+    modUpdates.clear();
+    checkedMods.clear();
+}
+void LauncherWindow::importMods() {
+    if (modsDirectory().isEmpty() || !downloading.isEmpty()) return;
+    const auto files = QFileDialog::getOpenFileNames(this, t("importMods"), {}, t("jarFilter"));
+    if (files.isEmpty()) return;
+    if (!QDir().mkpath(modsDirectory())) { notifyError(modsDirectory()); return; }
+    int skipped = 0;
+    for (const auto& file : files) {
+        const QFileInfo info(file);
+        const QString target = QDir(modsDirectory()).filePath(info.fileName());
+        if (!info.fileName().endsWith(".jar", Qt::CaseInsensitive) || !QFile::copy(file, target)) ++skipped;
+    }
+    resetModChecks();
+    addLog("logModsImported");
+    rebuild();
+    if (skipped) notifyError(t("importSkipped").arg(skipped));
+}
+void LauncherWindow::toggleMod(const QString& path) {
+    if (!downloading.isEmpty()) return;
+    const QString target = path.endsWith(".disabled", Qt::CaseInsensitive)
+        ? path.left(path.size() - 9) : path + ".disabled";
+    if (!QFile::rename(path, target)) { notifyError(path); return; }
+    resetModChecks();
+    rebuild();
+}
+void LauncherWindow::deleteMod(const QString& path) {
+    if (!downloading.isEmpty()) return;
+    QMessageBox confirm(QMessageBox::Question, t("remove"), t("removeMod").arg(QFileInfo(path).fileName()), QMessageBox::NoButton, this);
+    auto* yes = confirm.addButton(t("yes"), QMessageBox::AcceptRole);
+    auto* no = confirm.addButton(t("no"), QMessageBox::RejectRole);
+    confirm.setDefaultButton(no);
+    confirm.exec();
+    if (confirm.clickedButton() != yes) return;
+    if (!QFile::remove(path)) { notifyError(path); return; }
+    resetModChecks();
+    rebuild();
+}
+void LauncherWindow::checkMods() {
+    if (checkingMods || !downloading.isEmpty() || modsDirectory().isEmpty()) return;
+    Instance instance;
+    for (const auto& i : store.instances()) if (i.id == modInstance) instance = i;
+    if (instance.loader.isEmpty() || instance.loader == "Vanilla") { notifyError(t("modLoaderRequired")); return; }
+    QStringList paths;
+    for (const auto& file : QDir(modsDirectory()).entryInfoList({"*.jar", "*.jar.disabled"}, QDir::Files))
+        paths.append(file.absoluteFilePath());
+    if (paths.isEmpty()) return;
+    resetModChecks();
+    const int generation = modGeneration;
+    checkingMods = true;
+    rebuild();
+    using Hashes = QMap<QString, QString>;
+    auto* watcher = new QFutureWatcher<Hashes>(this);
+    connect(watcher, &QFutureWatcher<Hashes>::finished, this, [this, watcher, generation, instance] {
+        const auto hashes = watcher->result();
+        watcher->deleteLater();
+        if (generation != modGeneration) return;
+        QJsonArray ids;
+        for (const auto& hash : hashes) if (!hash.isEmpty() && !ids.contains(hash)) ids.append(hash);
+        auto fail = [this, generation] {
+            if (generation != modGeneration) return;
+            checkingMods = false;
+            if (page == "mods") { rebuild(); notifyError(t("modCheckFailed")); }
+        };
+        if (ids.isEmpty()) { fail(); return; }
+        catalog->post(QUrl("https://api.modrinth.com/v2/version_files"),
+            {{"hashes", ids}, {"algorithm", "sha1"}}, this,
+            [this, generation, instance, hashes, ids, fail](const QByteArray& data, int, const QString& error) {
+                if (generation != modGeneration) return;
+                const auto current = QJsonDocument::fromJson(data).object();
+                if (!error.isEmpty()) { fail(); return; }
+                QJsonArray known;
+                for (const auto& id : ids) if (current.contains(id.toString())) known.append(id);
+                if (known.isEmpty()) {
+                    for (auto it = hashes.begin(); it != hashes.end(); ++it) if (!it.value().isEmpty()) checkedMods.insert(it.key());
+                    checkingMods = false;
+                    if (page == "mods") rebuild();
+                    return;
+                }
+                const QJsonObject request{{"hashes", known}, {"algorithm", "sha1"},
+                    {"loaders", QJsonArray{instance.loader.toLower()}}, {"game_versions", QJsonArray{instance.minecraft}},
+                    {"version_types", QJsonArray{"release"}}};
+                catalog->post(QUrl("https://api.modrinth.com/v2/version_files/update"), request, this,
+                    [this, generation, hashes, current, fail](const QByteArray& latestData, int, const QString& latestError) {
+                        if (generation != modGeneration) return;
+                        if (!latestError.isEmpty()) { fail(); return; }
+                        const auto latest = QJsonDocument::fromJson(latestData).object();
+                        for (auto it = hashes.begin(); it != hashes.end(); ++it) {
+                            const QString hash = it.value();
+                            if (hash.isEmpty()) continue;
+                            checkedMods.insert(it.key());
+                            const auto oldVersion = current.value(hash).toObject();
+                            const auto newVersion = latest.value(hash).toObject();
+                            const auto oldDate = QDateTime::fromString(oldVersion.value("date_published").toString(), Qt::ISODate);
+                            const auto newDate = QDateTime::fromString(newVersion.value("date_published").toString(), Qt::ISODate);
+                            if (oldDate.isValid() && newDate.isValid() && newDate > oldDate &&
+                                oldVersion.value("id") != newVersion.value("id")) modUpdates.insert(it.key(), newVersion);
+                        }
+                        checkingMods = false;
+                        if (page == "mods") rebuild();
+                    });
+            });
+    });
+    watcher->setFuture(QtConcurrent::run([paths] {
+        Hashes result;
+        for (const auto& path : paths) result.insert(path, Catalog::modFileId(path));
+        return result;
+    }));
+}
+void LauncherWindow::startNextUpdate() {
+    if (updateQueue.isEmpty()) return;
+    const QString next = updateQueue.takeFirst();
+    updateMod(next);
+    if (downloading.isEmpty()) updateQueue.clear();
+}
+void LauncherWindow::updateMod(const QString& path) {
+    if (!downloading.isEmpty() || !modUpdates.contains(path)) return;
+    const auto files = modUpdates.value(path).value("files").toArray();
+    QJsonObject file;
+    for (const auto& value : files) {
+        const auto candidate = value.toObject();
+        if (!candidate.value("filename").toString().endsWith(".jar", Qt::CaseInsensitive)) continue;
+        if (file.isEmpty() || candidate.value("primary").toBool()) file = candidate;
+        if (candidate.value("primary").toBool()) break;
+    }
+    const QString name = file.value("filename").toString();
+    const QUrl url(file.value("url").toString());
+    if (name.isEmpty() || name.contains('/') || name.contains('\\') || !name.endsWith(".jar", Qt::CaseInsensitive) ||
+        !url.isValid() || url.scheme() != "https") { notifyError(t("downloadFailed")); return; }
+    const bool disabled = path.endsWith(".disabled", Qt::CaseInsensitive);
+    const QString target = QDir(QFileInfo(path).absolutePath()).filePath(name + (disabled ? ".disabled" : ""));
+    if (target != path && QFile::exists(target)) { notifyError(t("modFileExists")); return; }
+    const qint64 expected = file.value("size").toVariant().toLongLong();
+    downloading = path;
+    downloadPercent = 0;
+    if (page == "mods") rebuild();
+    auto* reply = catalog->get(url, this, [this, path, target, expected](const QByteArray& data, int, const QString& error) {
+        downloading.clear();
+        if (!error.isEmpty() || data.isEmpty() || (expected > 0 && data.size() != expected)) {
+            updateQueue.clear();
+            if (page == "mods") rebuild();
+            notifyError(t("downloadFailed"));
+            return;
+        }
+        QSaveFile output(target);
+        if (!output.open(QIODevice::WriteOnly) || output.write(data) != data.size() || !output.commit()) {
+            updateQueue.clear();
+            if (page == "mods") rebuild();
+            notifyError(output.errorString());
+            return;
+        }
+        bool removed = true;
+        if (target != path) removed = QFile::remove(path);
+        modUpdates.remove(path);
+        checkedMods.remove(path);
+        checkedMods.insert(target);
+        addLog("logModUpdated", QFileInfo(target).fileName());
+        if (page == "mods") rebuild();
+        if (!removed) notifyError(t("oldModKept").arg(path));
+        if (!updateQueue.isEmpty()) QTimer::singleShot(0, this, [this] { startNextUpdate(); });
+    });
+    connect(reply, &QNetworkReply::downloadProgress, this, [this](qint64 received, qint64 total) {
+        if (total > 0) downloadPercent = qBound(0, int(100.0 * received / total), 100);
+        if (auto* progress = findChild<QProgressBar*>("modProgress")) progress->setValue(downloadPercent);
+    });
 }
 void LauncherWindow::showAccounts() {
     heading(t("accounts"), t("accountsSubtitle"));
     auto* card = panel();
     auto* layout = new QVBoxLayout(card);
     layout->setContentsMargins(20, 20, 20, 20);
-    layout->addWidget(label(t("accountsComing"), "section"));
-    layout->addWidget(label(t("accountsDescription"), "muted"));
+    layout->addWidget(label(t("offlineAccounts"), "section"));
+    layout->addWidget(label(t("offlineDescription"), "muted"));
+    auto* selection = new QComboBox;
+    selection->addItems(store.offlineAccounts());
+    selection->setCurrentText(store.activeAccount());
+    selection->setEnabled(!store.offlineAccounts().isEmpty());
+    layout->addWidget(selection);
+    connect(selection, &QComboBox::currentTextChanged, this, [this](const QString& name) {
+        QString error;
+        if (!store.setAccounts(store.offlineAccounts(), name, error)) { notifyError(error); rebuild(); }
+    });
+    auto* actions = new QHBoxLayout;
+    auto* add = new QPushButton(glyph("plus"), t("addOffline"));
+    connect(add, &QPushButton::clicked, this, [this] {
+        bool ok = false;
+        const QString name = QInputDialog::getText(this, t("addOffline"), t("accountName"), QLineEdit::Normal, {}, &ok).trimmed();
+        if (!ok) return;
+        static const QRegularExpression valid("^[A-Za-z0-9_]{3,16}$");
+        auto names = store.offlineAccounts();
+        if (!valid.match(name).hasMatch()) { notifyError(t("invalidAccountName")); return; }
+        if (names.contains(name, Qt::CaseInsensitive)) { notifyError(t("duplicateAccount")); return; }
+        names.append(name);
+        QString error;
+        if (!store.setAccounts(names, name, error)) { notifyError(error); return; }
+        addLog("logAccountAdded", name);
+        rebuild();
+    });
+    auto* remove = new QPushButton(glyph("trash"), t("remove"));
+    remove->setEnabled(!store.activeAccount().isEmpty());
+    connect(remove, &QPushButton::clicked, this, [this] {
+        const QString name = store.activeAccount();
+        QMessageBox confirm(QMessageBox::Question, t("remove"), t("removeAccount").arg(name), QMessageBox::NoButton, this);
+        auto* yes = confirm.addButton(t("yes"), QMessageBox::AcceptRole);
+        auto* no = confirm.addButton(t("no"), QMessageBox::RejectRole);
+        confirm.setDefaultButton(no);
+        confirm.exec();
+        if (confirm.clickedButton() != yes) return;
+        auto names = store.offlineAccounts();
+        names.removeAll(name);
+        QString error;
+        if (!store.setAccounts(names, names.isEmpty() ? QString() : names.first(), error)) { notifyError(error); return; }
+        rebuild();
+    });
+    actions->addWidget(add);
+    actions->addWidget(remove);
+    actions->addStretch();
+    layout->addLayout(actions);
     body->addWidget(card);
+    auto* premium = panel();
+    auto* premiumLayout = new QVBoxLayout(premium);
+    premiumLayout->setContentsMargins(20, 20, 20, 20);
+    premiumLayout->addWidget(label(t("premiumAccounts"), "section"));
+    premiumLayout->addWidget(label(t("premiumUnavailable"), "muted"));
+    body->addWidget(premium);
 }
 void LauncherWindow::showLogs() {
     heading(t("logs"), t("logsSubtitle"));
@@ -436,16 +774,20 @@ void LauncherWindow::editInstance(const Instance* existing) {
     form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     form->setSpacing(10);
     auto* name = new QLineEdit(item.name);
-    auto* minecraft = new QLineEdit(item.minecraft);
-    minecraft->setPlaceholderText("1.21.1");
+    auto* minecraft = new QComboBox;
+    minecraft->setEditable(true);
+    minecraft->setInsertPolicy(QComboBox::NoInsert);
+    minecraft->addItems({"1.21.1", "1.20.1", "1.19.4"});
+    if (!item.minecraft.isEmpty()) minecraft->setEditText(item.minecraft);
     auto* loader = new QComboBox;
     loader->addItems({"Vanilla", "Fabric", "Forge", "NeoForge"});
     if (loader->findText(item.loader) >= 0) loader->setCurrentText(item.loader);
-    auto* loaderVersion = new QLineEdit(item.loaderVersion);
+    auto* loaderVersion = new QComboBox;
+    loaderVersion->setEditable(true);
+    loaderVersion->setInsertPolicy(QComboBox::NoInsert);
+    loaderVersion->setEditText(item.loaderVersion);
     loaderVersion->setEnabled(loader->currentText() != "Vanilla");
-    connect(loader, &QComboBox::currentTextChanged, &dialog, [loaderVersion](const QString& value) {
-        loaderVersion->setEnabled(value != "Vanilla");
-    });
+    auto* catalogStatus = label(t("catalogLoading"), "muted");
     auto* ram = new QSpinBox;
     ram->setRange(512, 65536);
     ram->setSingleStep(512);
@@ -470,14 +812,71 @@ void LauncherWindow::editInstance(const Instance* existing) {
     form->addRow(t("memory"), ram);
     form->addRow(t("javaPath"), javaRow);
     layout->addLayout(form);
+    layout->addWidget(catalogStatus);
+    bool minecraftChanged = false;
+    int loaderRequest = 0;
+    QTimer loaderTimer(&dialog);
+    loaderTimer.setSingleShot(true);
+    auto loadLoader = [&] {
+        const QString kind = loader->currentText();
+        const QString game = minecraft->currentText().trimmed();
+        const auto urls = Catalog::loaderUrls(kind, game);
+        if (urls.isEmpty() || game.isEmpty()) return;
+        const int request = loaderRequest;
+        catalogStatus->setText(t("catalogLoading"));
+        catalog->get(QUrl(urls.first()), &dialog, [&, kind, game, request](const QByteArray& data, int, const QString& error) {
+            if (request != loaderRequest) return;
+            if (!error.isEmpty()) { catalogStatus->setText(t("catalogOffline")); return; }
+            const auto versions = Catalog::loaderVersions(kind, game, data);
+            const QString selected = loaderVersion->currentText().trimmed();
+            const QSignalBlocker block(loaderVersion);
+            loaderVersion->clear();
+            loaderVersion->addItems(versions);
+            if (!selected.isEmpty()) loaderVersion->setEditText(selected);
+            catalogStatus->setText(versions.isEmpty() ? t("noLoaderVersions") : t("catalogReady"));
+        }, true);
+    };
+    auto scheduleLoader = [&] {
+        ++loaderRequest;
+        loaderVersion->setEnabled(loader->currentText() != "Vanilla");
+        {
+            const QSignalBlocker block(loaderVersion);
+            loaderVersion->clear();
+            loaderVersion->setEditText({});
+        }
+        loaderTimer.stop();
+        if (loaderVersion->isEnabled()) loaderTimer.start(400);
+        else catalogStatus->setText(t("catalogReady"));
+    };
+    connect(&loaderTimer, &QTimer::timeout, &dialog, loadLoader);
+    connect(loader, &QComboBox::currentTextChanged, &dialog, [&](const QString&) { scheduleLoader(); });
+    connect(minecraft, &QComboBox::currentTextChanged, &dialog, [&](const QString&) {
+        minecraftChanged = true;
+        scheduleLoader();
+    });
+    catalog->get(QUrl("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"), &dialog,
+        [&](const QByteArray& data, int, const QString& error) {
+            const auto versions = Catalog::minecraftVersions(data);
+            if (!error.isEmpty() || versions.isEmpty()) { catalogStatus->setText(t("catalogOffline")); return; }
+            const QString selected = minecraft->currentText().trimmed();
+            {
+                const QSignalBlocker block(minecraft);
+                minecraft->clear();
+                minecraft->addItems(versions);
+                if ((editing || minecraftChanged) && !selected.isEmpty()) minecraft->setEditText(selected);
+            }
+            catalogStatus->setText(t("catalogReady"));
+            if (!editing && !minecraftChanged && selected != minecraft->currentText()) scheduleLoader();
+        }, true);
+    if (loaderVersion->isEnabled()) loaderTimer.start(0);
     auto* buttons = new QDialogButtonBox;
     auto* save = buttons->addButton(t("save"), QDialogButtonBox::AcceptRole);
     save->setObjectName("primary");
     buttons->addButton(t("cancel"), QDialogButtonBox::RejectRole);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
-        if (name->text().trimmed().isEmpty() || minecraft->text().trimmed().isEmpty() ||
-            (loader->currentText() != "Vanilla" && loaderVersion->text().trimmed().isEmpty())) {
+        if (name->text().trimmed().isEmpty() || minecraft->currentText().trimmed().isEmpty() ||
+            (loader->currentText() != "Vanilla" && loaderVersion->currentText().trimmed().isEmpty())) {
             QMessageBox warning(QMessageBox::Warning, t("error"), t("requiredFields"), QMessageBox::NoButton, &dialog);
             warning.addButton(t("ok"), QMessageBox::AcceptRole);
             warning.exec();
@@ -488,9 +887,9 @@ void LauncherWindow::editInstance(const Instance* existing) {
     layout->addWidget(buttons);
     if (dialog.exec() != QDialog::Accepted) return;
     item.name = name->text().trimmed();
-    item.minecraft = minecraft->text().trimmed();
+    item.minecraft = minecraft->currentText().trimmed();
     item.loader = loader->currentText();
-    item.loaderVersion = item.loader == "Vanilla" ? QString() : loaderVersion->text().trimmed();
+    item.loaderVersion = item.loader == "Vanilla" ? QString() : loaderVersion->currentText().trimmed();
     item.ramMb = ram->value();
     item.javaPath = java->text().trimmed();
     QString error;

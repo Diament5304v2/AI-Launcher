@@ -6,9 +6,13 @@ A cross-platform Minecraft launcher foundation built with C++17 and Qt 6 Widgets
 
 ## Current scope
 
-The base includes a dark desktop interface, live English and Polish localization, persistent settings, an initially empty instance list, and local instance creation and editing. The navigation also includes the planned Modrinth and account areas, plus a session activity log.
+The launcher includes a dark desktop interface, live English and Polish localization, persistent settings, local instance creation and editing, and a session activity log.
 
-Game installation and launching, Java detection, Modrinth downloads, and Microsoft sign-in are planned and are not implemented in this base. Removing an instance removes its entry from the list and keeps its data folder.
+Minecraft release versions and Fabric, Forge and NeoForge loader versions can be selected from dropdowns populated from their metadata services. Manual entry remains available when the services are offline.
+
+The Mods page imports local JAR files into the selected instance, enables or disables them, and checks Modrinth for compatible release updates. Updates can be applied individually or together. The check sends file identifiers to Modrinth. Mods not recognized by Modrinth cannot be updated automatically. Required dependencies are not installed automatically.
+
+Offline usernames can be saved and selected locally. Microsoft premium sign-in is unavailable. Game installation and launching, loader installation, and Java detection are also not implemented yet. Removing an instance removes its entry from the list and keeps its data folder.
 
 ## Architecture
 
@@ -27,7 +31,7 @@ Data is stored under the platform's Documents directory in `AI Launcher`. The ap
 
 ## Build locally
 
-Install CMake 3.21 or newer, a C++17 compiler, and Qt 6.4 or newer with Widgets, Network, and SVG.
+Install CMake 3.21 or newer, a C++17 compiler, and Qt 6.4 or newer with Widgets, Network, SVG, and Concurrent.
 
 ### Windows
 
@@ -74,9 +78,9 @@ The release workflow builds on tags matching `v*.*.*`. It can also be started ma
 ## Implementation phases
 
 1. **Foundation** — application shell, local profiles, localization and branding.
-2. **Game installation** — Minecraft metadata, downloads, Java selection and loader installation for Vanilla, Fabric, Forge and NeoForge.
-3. **Modrinth** — asynchronous search, compatible versions, dependencies and installed mods.
-4. **Accounts and launching** — Microsoft account integration, local account storage, and game process management.
+2. **Game installation** — game downloads, Java selection and loader installation for Vanilla, Fabric, Forge and NeoForge.
+3. **Modrinth** — expand installed-mod management with search and dependency handling.
+4. **Accounts and launching** — Microsoft account integration and game process management.
 5. **Distribution** — exercise release packages on each platform and expand automated tests.
 
 Microsoft Client ID support belongs to the account integration phase. The current base does not read a Client ID or perform sign-in.

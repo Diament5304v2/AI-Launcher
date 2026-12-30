@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(AILauncher VERSION 0.1.2 LANGUAGES CXX)
+project(AILauncher VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -12,11 +12,11 @@ if(APPLE AND NOT TARGET WrapOpenGL::WrapOpenGL)
     add_library(WrapOpenGL::WrapOpenGL INTERFACE IMPORTED)
     target_link_libraries(WrapOpenGL::WrapOpenGL INTERFACE OpenGL::GL)
 endif()
-find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets Network Svg)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets Network Svg Concurrent)
 
 qt_add_executable(AILauncher WIN32 MACOSX_BUNDLE
-    src/main.cpp src/Launcher.h src/Launcher.cpp resources/launcher.qrc)
-target_link_libraries(AILauncher PRIVATE Qt6::Widgets Qt6::Network Qt6::Svg)
+    src/main.cpp src/Launcher.h src/Launcher.cpp src/Catalog.h src/Catalog.cpp resources/launcher.qrc)
+target_link_libraries(AILauncher PRIVATE Qt6::Widgets Qt6::Network Qt6::Svg Qt6::Concurrent)
 target_compile_definitions(AILauncher PRIVATE APP_VERSION="${PROJECT_VERSION}")
 set_target_properties(AILauncher PROPERTIES
     OUTPUT_NAME "AI Launcher"
@@ -42,9 +42,9 @@ endif()
 install(TARGETS AILauncher BUNDLE DESTINATION . RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 include(CTest)
 if(BUILD_TESTING)
-    add_executable(launcher_base_test tests/base_test.cpp src/Launcher.h src/Launcher.cpp resources/launcher.qrc)
+    add_executable(launcher_base_test tests/base_test.cpp src/Launcher.h src/Launcher.cpp src/Catalog.h src/Catalog.cpp resources/launcher.qrc)
     target_include_directories(launcher_base_test PRIVATE src)
-    target_link_libraries(launcher_base_test PRIVATE Qt6::Widgets Qt6::Network Qt6::Svg)
+    target_link_libraries(launcher_base_test PRIVATE Qt6::Widgets Qt6::Network Qt6::Svg Qt6::Concurrent)
     target_compile_definitions(launcher_base_test PRIVATE APP_VERSION="${PROJECT_VERSION}")
     add_test(NAME launcher_base COMMAND launcher_base_test)
     set_tests_properties(launcher_base PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

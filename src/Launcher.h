@@ -2,11 +2,14 @@
 
 #include <QJsonObject>
 #include <QMainWindow>
+#include <QHash>
+#include <QSet>
 #include <QVector>
 #include <QStringList>
 
 class QVBoxLayout;
 class QWidget;
+class Catalog;
 
 struct Instance {
     QString id, name, minecraft, loader, loaderVersion, javaPath;
@@ -18,6 +21,9 @@ public:
     explicit LauncherStore(const QString& dataRoot = {});
     QString root() const { return rootPath; }
     QString language() const { return locale; }
+    QStringList offlineAccounts() const { return accounts; }
+    QString activeAccount() const { return active; }
+    bool setAccounts(const QStringList& names, const QString& selected, QString& error);
     const QVector<Instance>& instances() const { return profiles; }
     bool setLanguage(const QString& language, QString& error);
     bool saveInstance(Instance instance, QString& error);
@@ -26,6 +32,8 @@ public:
     QString loadError() const { return startupError; }
 private:
     QString rootPath, locale = "en", startupError;
+    QStringList accounts;
+    QString active;
     QVector<Instance> profiles;
     bool configReadable = true, profilesReadable = true;
     bool writeConfig(QString& error) const;
@@ -45,10 +53,17 @@ public:
     explicit LauncherWindow(QWidget* parent = nullptr, const QString& dataRoot = {});
 private:
     LauncherStore store;
+    Catalog* catalog;
     Translator trn;
     QString page = "instances";
     QVector<QPair<QString, QString>> logs;
     QVBoxLayout* body = nullptr;
+    QString modInstance, downloading;
+    QStringList updateQueue;
+    int modGeneration = 0, downloadPercent = 0;
+    bool checkingMods = false;
+    QHash<QString, QJsonObject> modUpdates;
+    QSet<QString> checkedMods;
     void rebuild();
     void navigate(const QString& destination);
     void showInstances();
@@ -56,6 +71,14 @@ private:
     void showAccounts();
     void showLogs();
     void showSettings();
+    void resetModChecks();
+    void importMods();
+    void toggleMod(const QString& path);
+    void deleteMod(const QString& path);
+    void checkMods();
+    void updateMod(const QString& path);
+    void startNextUpdate();
+    QString modsDirectory() const;
     void editInstance(const Instance* existing = nullptr);
     void removeInstance(const Instance& instance);
     void notifyError(const QString& detail);
